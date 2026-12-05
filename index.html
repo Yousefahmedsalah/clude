@@ -404,7 +404,11 @@ const DEMO=[
   {s:'TRX',n:'ترون',p:.25,vol:.0075,seed:144,v:150000000},
   {s:'SUI',n:'سوي',p:4,vol:.0125,seed:155,v:12000000},
   {s:'TON',n:'تون كوين',p:5.5,vol:.0105,seed:166,v:3000000},
-  {s:'APT',n:'أبتوس',p:9,vol:.0115,seed:177,v:1500000}
+  {s:'APT',n:'أبتوس',p:9,vol:.0115,seed:177,v:1500000},
+  {s:'XLM',n:'ستيلار',p:.11,vol:.0105,seed:188,v:250000000},
+  {s:'ATOM',n:'كوزموس',p:1,vol:.011,seed:199,v:3000000},
+  {s:'BCH',n:'بيتكوين كاش',p:158,vol:.0095,seed:210,v:140000},
+  {s:'UNI',n:'يوني سواب',p:3.8,vol:.0115,seed:221,v:20000000}
 ];
 function genDemo(d,N=2400){
   const r=mulberry(d.seed),ms=3600e3,end=Math.floor(Date.now()/ms)*ms,t0=end-(N-1)*ms;
@@ -672,7 +676,7 @@ const KIND={out:'سحب من منصة',in:'إيداع في منصة',buy:'شرا
 function sigClass(R){return R.score>=15?'up':R.score<=-15?'dn':'ac'}
 function renderHeader(){
   $('srcSel').style.display=S.adv?'':'none';
-  const sel=$('sym');sel.replaceChildren(...Object.keys(S.data).map(k=>h('option',{value:k,selected:k===S.sym},k+' · '+S.data[k].name)));
+  const sel=$('sym');sel.replaceChildren(...Object.keys(S.data).map(k=>h('option',{value:k,selected:k===S.sym},k+' · '+S.data[k].name+' · '+HAL_T[halOf(k)][0])));
   const o=tfOptions(S.sym);if(!o.some(x=>x.f===S.f))S.f=(o.find(x=>x.f===4)||o[0]).f;
   $('tfseg').replaceChildren(...o.map(x=>h('button',{type:'button','aria-pressed':String(x.f===S.f),onclick:()=>{S.f=x.f;CH.off=0;renderAll()}},x.label)));
   const d=S.data[S.sym],b=$('demoBadge');b.textContent=srcLabel(d);b.className='badge'+(d.src==='demo'?'':' real')}
@@ -971,6 +975,10 @@ const toC=a=>a.map(x=>x.length===7&&!Array.isArray(x[0])?{t:x[0],o:x[1],h:x[2],l
 async function loadSnapshot(){
   try{const m=await (await fetch('data/meta.json')).json();SNAP_AT=m.fetched;
     await Promise.all(DEMO.map(async d=>{if(S.data[d.s]&&S.data[d.s].src==='custom')return;const r=await fetch('data/'+d.s+'.json');if(!r.ok)return;const a=await r.json();if(a.length>=200)S.data[d.s]={name:d.n,base:toC(a),baseMs:3600e3,demo:false,src:'snapshot'}}));return true}catch(e){return false}}
+const HAL={BTC:'sc',ETH:'sc',ADA:'sc',LINK:'sc',LTC:'sc',BCH:'sc',DOT:'sc',ATOM:'sc',XLM:'sc',UNI:'sc',XRP:'dis',SOL:'dis',NEAR:'dis'};
+const HAL_T={sc:['✓ مباحة','ضمن قائمة الأصول الرقمية المتوافقة مع الشريعة لدى هيئة الأوراق المالية الماليزية (مجلسها الشرعي)، للشراء والاحتفاظ فقط'],dis:['◐ مختلف عليها','تقييم الشركات المتخصصة يميل للإباحة لكن غير موجودة في كل القوائم الرسمية، وتختلف الفتاوى'],unk:['؟ غير مؤكدة','لم أجد فحصاً شرعياً موثوقاً لها، فلا تعتمدها قبل أن تتأكد من جهة تثق بها']};
+const halOf=sym=>HAL[sym]||'unk';
+const halOnly=()=>LS.get('mr.halal',true);
 const BY='https://api.bybit.com/v5/market/';
 const getJ=async u=>{const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()};
 const EX={
@@ -1413,8 +1421,8 @@ function buildRecs(){
     if((K.div&&K.div.t==='bear')||NS.s<-.6){if(conf==='عالية')conf='متوسطة'}
     cands.push({sym,d,K,R,NS,WS,c,atr,conv,pos,tot:ev.length,conf,row:held.get(sym)||null,ev,f})}
   // الشراء
-  const buys=[];
-  for(const o of cands){const {K,R,c,atr}=o;
+  const buys=[],hOnly=halOnly(),okH=o=>!hOnly||halOf(o.sym)==='sc';
+  for(const o of cands){const {K,R,c,atr}=o;if(!o.row&&!okH(o))continue;
     const bearDiv=K.div&&K.div.t==='bear',supBroken=K.tl.sup&&c<K.tl.sup.at;
     const okSig=o.conv>=28&&K.cs>=10&&R.plan&&R.plan.dir>0&&K.rsi<74&&K.conf>=0&&R.agree>=.5&&K.bos>=0&&((!bearDiv&&!supBroken)||o.conv>=45);
     if(!okSig)continue;
@@ -1443,8 +1451,8 @@ function buildRecs(){
   sells.sort((a,b)=>b.o.conv*-1-a.o.conv*-1);
   const sellSet=new Set(sells.map(x=>x.o.sym)),buySet=new Set(shown.map(x=>x.sym));
   const holds=cands.filter(o=>o.row&&!sellSet.has(o.sym)&&!buySet.has(o.sym));
-  const watch=cands.filter(o=>!o.row&&!buySet.has(o.sym)&&o.conv>=12&&o.conv<60&&o.K.struct!=='down').sort((a,b)=>b.conv-a.conv).slice(0,5);
-  const avoid=cands.filter(o=>!o.row&&o.conv<=-35).sort((a,b)=>a.conv-b.conv).slice(0,4);
+  const watch=cands.filter(o=>!o.row&&okH(o)&&!buySet.has(o.sym)&&o.conv>=12&&o.conv<60&&o.K.struct!=='down').sort((a,b)=>b.conv-a.conv).slice(0,5);
+  const avoid=cands.filter(o=>!o.row&&okH(o)&&o.conv<=-35).sort((a,b)=>a.conv-b.conv).slice(0,4);
   return {P,cash,hyp,capital,buys:shown,sells,holds,watch,avoid,budget,reserve,left,cands}}
 function recBar(o){return h('div',{class:'row',style:'gap:6px;flex-wrap:wrap;margin-top:8px'},...o.ev.map(([ok,t])=>h('span',{class:'pill '+(ok?'u':'n'),style:'font-size:12px;opacity:'+(ok?1:.55)},(ok?'✓ ':'· ')+t)))}
 function recWhy(o){
@@ -1470,7 +1478,7 @@ function buyCard(b,rank,B){
   return h('section',{class:'card rec-card',style:'border-inline-start:4px solid var(--up)'},
     h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},
       h('div',null,h('span',{class:'muted small'},'#'+rank+' · '+b.d.name),h('h2',{style:'margin-top:2px'},head)),
-      h('div',{class:'row'},h('span',{class:'pill u'},'قوة التوصية '+b.conv),h('span',{class:'pill '+(b.conf==='عالية'?'u':b.conf==='متوسطة'?'ac':'n')},'ثقة '+b.conf+' ('+b.pos+'/'+b.tot+')'))),
+      h('div',{class:'row'},h('span',{class:'pill '+(halOf(sym)==='sc'?'u':halOf(sym)==='dis'?'ac':'d'),title:HAL_T[halOf(sym)][1]},HAL_T[halOf(sym)][0]),h('span',{class:'pill u'},'قوة التوصية '+b.conv),h('span',{class:'pill '+(b.conf==='عالية'?'u':b.conf==='متوسطة'?'ac':'n')},'ثقة '+b.conf+' ('+b.pos+'/'+b.tot+')'))),
     h('p',{style:'margin:8px 0 0'},'الكمية ≈ ',h('b',{class:'mono'},qtyFmt(units)+' '+sym),' بسعر السوق الحالي ',h('b',{class:'mono'},'$'+fp(c)),'. التنفيذ: ',h('b',{class:'mono'},'$'+fn(now,0)),' الآن، و',h('b',{class:'mono'},'$'+fn(amt-now,0)),' بأمر محدد عند ارتداد قرب ',h('b',{class:'mono'},'$'+fp(dip)),'. إذا لم يصله السعر خلال بضع شموع فاكتفِ بالنصف الأول.'),
     h('div',{class:'two',style:'margin-top:10px'},
       recKV([['وقف الخسارة','$'+fp(b.stop)+'  (-'+((b.risk/c)*100).toFixed(1)+'%)','dn'],['أقصى خسارة عند الوقف','$'+fn(units*b.risk,2)+' ('+(units*b.risk/B.capital*100).toFixed(2)+'% من رأس مالك)','dn'],['نسبة العائد للمخاطرة','1 : '+b.rr.toFixed(1),'up']]),
@@ -1509,6 +1517,16 @@ function renderRecs(){
       h('div',{class:'tile '+(fg?(fg.v<=25?'d':fg.v>=75?'u':''):'')},h('small',null,'الخوف والطمع'),h('b',{class:'mono'},fg?fg.v:'—'),h('span',{class:'st muted'},fg?(FNG_AR[fg.cls]||fg.cls):'غير متاح هنا'))),
     B.hyp?h('p',{class:'note',style:'margin:12px 0 0'},'لا نقد ولا عملات مسجلة عندك، فالمبالغ أدناه محسوبة على رأس مال افتراضي 1,000$. اكتب نقدك وعملاتك في صفحة «محفظتي» لتصير الأرقام لك.'):null,
     (!B.hyp&&B.cash<=0&&B.buys.length)?h('p',{class:'note',style:'margin:12px 0 0'},'نقدك صفر، فالمبالغ لرأس مالك الكلي. لتنفيذ الشراء حرر نقداً أولاً من توصيات البيع أدناه.'):null));
+  kids.push(h('div',{class:'card'},
+    h('label',{class:'row',style:'gap:10px;cursor:pointer'},h('input',{type:'checkbox',checked:halOnly()?'':null,style:'width:20px;height:20px',onchange:e=>{LS.set('mr.halal',e.target.checked);renderRecs()}}),h('b',null,'أقترح عليّ العملات المباحة فقط (ضمن قائمة هيئة الأوراق المالية الماليزية)')),
+    h('p',{class:'muted small',style:'margin:6px 0 0'},halOnly()?'ظاهر لك الآن: BTC ETH ADA LINK LTC BCH DOT ATOM XLM UNI. أي عملة تملكها في محفظتك تظهر لها توصيات بيع وتحكم دائماً.':'ظاهر لك كل العملات، وكل توصية عليها وسم شرعي. الوسم ليس فتوى.'),
+    h('details',{style:'margin-top:10px'},h('summary',{style:'cursor:pointer;color:var(--acc)'},'كيف اخترنا هذه العملات؟ (بحث ومصادر)'),
+      h('div',{class:'small',style:'margin-top:8px;line-height:1.9'},
+        h('p',{style:'margin:4px 0'},'المعيار الأساسي: وجود العملة في قائمة الأصول الرقمية المتوافقة مع الشريعة لدى المجلس الشرعي لهيئة الأوراق المالية الماليزية، لأنها جهة رسمية منشورة وليست موقعاً تجارياً. أُضيفت من خلالها: ',h('b',null,'ستيلار XLM، كوزموس ATOM، بيتكوين كاش BCH، يوني سواب UNI'),' إلى LTC وADA وLINK وDOT وBTC وETH الموجودة سابقاً.'),
+        h('p',{style:'margin:4px 0'},'ثم فحصت أن لكل عملة زوج USDT فوري على Binance وسيولة يومية معقولة (UNI ≈ 80 مليون$، XLM ≈ 28 مليون$، BCH ≈ 21 مليون$، ATOM ≈ 3 ملايين$ فقط فسيولتها أضعف، فاحذر الانزلاق السعري).'),
+        h('p',{style:'margin:4px 0'},'لم أضف ALGO وHBAR لأن إباحتهما جاءت من مواقع تجارية فقط ولم أجدهما في القائمة الرسمية. XRP وSOL وNEAR تعتبرها شركات الفحص مباحة لكنها غير موجودة في كل القوائم، فوسمتها «مختلف عليها». BNB وDOGE وAVAX وTRX وSUI وTON وAPT وسمتها «غير مؤكدة»، وDOGE عملة ميم بلا استخدام حقيقي واضح فلا أنصح بها.'),
+        h('p',{style:'margin:4px 0'},'قواعد ثابتة: شراء وبيع فوري فقط، بدون رافعة أو عقود آجلة أو إقراض بفائدة. الستيكينج مسألة خلافية ولا يدخل في التوصيات. العلماء مختلفون في العملات الرقمية عموماً، وكل قائمة هنا فحص فني وليست فتوى، فارجع لمن تثق به من أهل العلم.'),
+        h('p',{style:'margin:4px 0'},'المصادر: ',h('a',{href:'https://www.sc.com.my/digital-assets',target:'_blank',rel:'noopener noreferrer'},'هيئة الأوراق المالية الماليزية'),' · ',h('a',{href:'https://guide.luno.com/hc/en-gb/articles/27884942915741-Which-crypto-assets-are-considered-Shariah-Compliant',target:'_blank',rel:'noopener noreferrer'},'Luno'),' · ',h('a',{href:'https://halalscreener.app/en/halal-crypto',target:'_blank',rel:'noopener noreferrer'},'HalalScreener'))))));
   kids.push(h('h2',{style:'margin:8px 0 0'},'فرص الشراء'));
   if(B.buys.length)B.buys.forEach((b,i)=>kids.push(buyCard(b,i+1,B)));
   else kids.push(h('div',{class:'card'},h('p',{class:'muted'},'لا توجد فرصة شراء مكتملة الشروط الآن. الشروط: قوة مجمعة ≥ 28، قراءة شارت إيجابية، أطر زمنية غير متعارضة، RSI دون التشبع، ونسبة عائد للمخاطرة ≥ 1.5. الانتظار قرار سليم.')));
