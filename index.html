@@ -149,6 +149,7 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
 <nav class="tabs" id="nav" aria-label="الصفحات"><div class="wrap">
   <a href="#candles" data-p="candles">الشموع والتوصيات</a>
   <a href="#portfolio" data-p="portfolio">محفظتي</a>
+  <a href="#mycharts" data-p="mycharts">شارتات محفظتي</a>
   <a href="#overview" data-p="overview">نظرة عامة</a>
   <a href="#whales" data-p="whales">الحيتان</a>
   <a href="#news" data-p="news">الأخبار والقرارات</a>
@@ -273,6 +274,11 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
 </section>
 
 <!-- ===== محفظتي ===== -->
+<section class="page" id="p-mycharts">
+  <div id="mcSummary"></div>
+  <div id="mcList" style="display:grid;gap:16px;margin-top:16px"></div>
+</section>
+
 <section class="page" id="p-portfolio">
   <div class="card"><h2>محفظتي</h2>
     <p class="muted small" style="margin:4px 0 10px">ادخل رصيدك النقدي والعملات التي استثمرت فيها. سيقول لك التطبيق لكل عملة: احتفظ أو خفّف أو بع أو عزّز، ومتى، وأين يكون وقف الخسارة وأهداف جني الأرباح. تُحفظ بياناتك في متصفحك فقط.</p>
@@ -1021,6 +1027,7 @@ function liveRender(curChanged,force){
   if(pg==='candles'){if(curChanged){updTicker();redraw()}if(f5)renderCandles()}
   else if(pg==='overview'){if(f5)renderOverview()}
   else if(pg==='whales'||pg==='advice'){const a=document.activeElement;if((force||LV.n%10===0)&&!(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)))pg==='whales'?renderWhales():renderAdvice()}
+  else if(pg==='mycharts'){if(force||LV.n%10===0)renderMyCharts()}
   else if(pg==='portfolio'){const a=document.activeElement;if((force||LV.n%10===0)&&!(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)))renderPortfolio()}
   if(f5)watchSignals();
   const d=S.data[S.sym];if(d){const b=$('demoBadge');b.textContent=srcLabel(d)}}
@@ -1104,15 +1111,224 @@ function setupChat(){
 }
 const r6=x=>Math.round(x*1e6)/1e6;
 
+/* ============ قارئ الشارت الآلي لعملات المحفظة ============ */
+const MC={f:{}};
+function adxF(C,p){const n=C.length,adx=new Array(n).fill(NaN),pdi=adx.slice(),mdi=adx.slice();if(n<p*3)return {adx,pdi,mdi};
+  const tr=[],pd=[],md=[];for(let i=1;i<n;i++){const u=C[i].h-C[i-1].h,d=C[i-1].l-C[i].l;pd.push(u>d&&u>0?u:0);md.push(d>u&&d>0?d:0);tr.push(Math.max(C[i].h-C[i].l,Math.abs(C[i].h-C[i-1].c),Math.abs(C[i].l-C[i-1].c)))}
+  let st=0,sp=0,sm=0;for(let i=0;i<p;i++){st+=tr[i];sp+=pd[i];sm+=md[i]}
+  const dx=[];
+  for(let i=p;i<=tr.length;i++){if(i>p){st=st-st/p+tr[i-1];sp=sp-sp/p+pd[i-1];sm=sm-sm/p+md[i-1]}
+    const pi=100*sp/(st||1),mi=100*sm/(st||1);pdi[i]=pi;mdi[i]=mi;dx.push([i,100*Math.abs(pi-mi)/((pi+mi)||1)])}
+  if(dx.length<p)return {adx,pdi,mdi};
+  let a=0;for(let k=0;k<p;k++)a+=dx[k][1];a/=p;adx[dx[p-1][0]]=a;
+  for(let k=p;k<dx.length;k++){a=(a*(p-1)+dx[k][1])/p;adx[dx[k][0]]=a}
+  return {adx,pdi,mdi}}
+function swings(C,w){const H=[],L=[],n=C.length;for(let i=Math.max(w,n-420);i<n-w;i++){let ph=true,pl=true;for(let j=1;j<=w;j++){if(C[i].h<=C[i-j].h||C[i].h<=C[i+j].h)ph=false;if(C[i].l>=C[i-j].l||C[i].l>=C[i+j].l)pl=false}if(ph)H.push({i,p:C[i].h});if(pl)L.push({i,p:C[i].l})}return {H,L}}
+function retOver(sym,hrs){const d=S.data[sym];if(!d)return NaN;const b=d.base,k=Math.round(hrs*36e5/d.baseMs);if(k<1||b.length<=k+1)return NaN;return b[b.length-1].c/b[b.length-1-k].c-1}
+function backtestBuy(A){
+  const C=A.C,n=A.n,fw=6;let last=-99,cnt=0,wins=0,sum=0,worst=0,all=0,allN=0;
+  for(let k=60;k<n-fw;k++){const r=C[k+fw].c/C[k].c-1;all+=r;allN++;
+    if(k-last>=fw&&A.e20[k]>A.e50[k]&&C[k].c>A.e50[k]&&A.rs[k]>=40&&A.rs[k]<=68&&A.hist[k]>0){last=k;cnt++;sum+=r;if(r>0)wins++;worst=Math.min(worst,r)}}
+  return {cnt,win:cnt?wins/cnt:NaN,avg:cnt?sum/cnt:NaN,base:allN?all/allN:NaN,worst,fw}}
+function trendSign(A){const i=A.n-1,c=A.C[i].c;return A.e20[i]>A.e50[i]&&c>A.e50[i]?1:A.e20[i]<A.e50[i]&&c<A.e50[i]?-1:0}
+function readChart(sym,f){
+  const A=getA(sym,f),R=recommend(A),n=A.n,i=n-1,C=A.C,c=C[i].c,atr=R.atr,ls=[];
+  const sw=swings(C,4),H=sw.H,L=sw.L,h2=H.slice(-2),l2=L.slice(-2);
+  const add=(k,t)=>ls.push({k,t});let cs=0;
+  // بنية السوق
+  let struct='mixed';
+  if(h2.length===2&&l2.length===2){const hh=h2[1].p>h2[0].p,hl=l2[1].p>l2[0].p;struct=hh&&hl?'up':(!hh&&!hl)?'down':'mixed'}
+  if(struct==='up'){cs+=25;add('u','بنية السوق صاعدة: آخر قمتين وآخر قاعين أعلى مما قبلهما. آخر قاع '+fp(l2[1].p)+' هو خط الدفاع، وكسره بإغلاق شمعة يضعف الصورة.')}
+  else if(struct==='down'){cs-=25;add('d','بنية السوق هابطة: القمم والقيعان تتراجع. آخر قمة '+fp(h2[1].p)+' هي السقف، ولا يتغير الحكم قبل إغلاق فوقها.')}
+  else add('n','القمم والقيعان متداخلة، فلا بنية اتجاه واضحة. الأفضل انتظار كسر واضح'+(h2.length?' فوق '+fp(h2[h2.length-1].p):'')+(l2.length?' أو تحت '+fp(l2[l2.length-1].p):'')+'.');
+  let bos=0;
+  if(struct==='down'&&h2.length&&c>h2[1].p){bos=1;cs+=18;add('u','السعر أغلق فوق آخر قمة هابطة '+fp(h2[1].p)+': كسر هيكلي صاعد محتمل (بداية انعكاس) ويحتاج تأكيداً بحجم.')}
+  if(struct==='up'&&l2.length&&c<l2[1].p){bos=-1;cs-=18;add('d','السعر أغلق تحت آخر قاع صاعد '+fp(l2[1].p)+': كسر هيكلي هابط، وأضعف الاتجاه الصاعد.')}
+  // المتوسطات
+  const ts=trendSign(A);cs+=ts*15;
+  add(ts>0?'u':ts<0?'d':'n',ts>0?'السعر فوق EMA50 وEMA20 فوقها: اتجاه قصير ومتوسط صاعد.':ts<0?'السعر تحت EMA50 وEMA20 تحتها: اتجاه قصير ومتوسط هابط.':'السعر متذبذب حول المتوسطات، فالاتجاه غير محسوم.');
+  // ADX
+  const AD=adxF(C,14),adx=AD.adx[i],pdi=AD.pdi[i],mdi=AD.mdi[i];
+  if(isFinite(adx)){const dirS=pdi>mdi?1:-1;
+    if(adx>=25){cs+=dirS*10;add(dirS>0?'u':'d','قوة الاتجاه ADX = '+adx.toFixed(0)+': اتجاه قوي و'+(dirS>0?'المشترون':'البائعون')+' هم المسيطرون. أنسب وقت لمتابعة الاتجاه بدل عكسه.')}
+    else if(adx<18)add('n','ADX = '+adx.toFixed(0)+': سوق عرضي ضعيف الاتجاه. الاختراقات هنا تفشل كثيراً، فانتظر إغلاقاً مؤكداً وحجماً.');
+    else add('n','ADX = '+adx.toFixed(0)+': اتجاه متوسط القوة.')}
+  // ضغط التذبذب
+  let squeeze=false,bwp=NaN;{const ws=[];for(let k=Math.max(0,i-120);k<=i;k++)if(!isNaN(A.bbU[k])&&A.bbM[k])ws.push((A.bbU[k]-A.bbL[k])/A.bbM[k]);if(ws.length>40){const cur=ws[ws.length-1];bwp=ws.filter(x=>x<=cur).length/ws.length;squeeze=bwp<=.2}}
+  if(squeeze)add('ac','ضغط تذبذب: نطاق بولينجر من أضيق 20% في آخر 120 شمعة. غالباً تتبعه حركة قوية، واتجاهها يحدده الكسر '+(R.res?'فوق '+fp(R.res.p):'')+(R.sup?' أو تحت '+fp(R.sup.p):'')+'.');
+  // الدايفرجنس
+  let div=null;
+  if(l2.length===2&&i-l2[1].i<=45){const a=l2[0],b=l2[1],ra=A.rs[a.i],rb=A.rs[b.i];if(b.p<a.p&&rb>ra+2&&isFinite(ra)&&isFinite(rb)){div={t:'bull',a,b};cs+=12;add('u','دايفرجنس شرائي: السعر صنع قاعاً أدنى بينما RSI صنع قاعاً أعلى ('+ra.toFixed(0)+' إلى '+rb.toFixed(0)+'). زخم البيع يضعف، وهذه إشارة انعكاس مبكرة.')}}
+  if(!div&&h2.length===2&&i-h2[1].i<=45){const a=h2[0],b=h2[1],ra=A.rs[a.i],rb=A.rs[b.i];if(b.p>a.p&&rb<ra-2&&isFinite(ra)&&isFinite(rb)){div={t:'bear',a,b};cs-=12;add('d','دايفرجنس بيعي: السعر صنع قمة أعلى بينما RSI صنع قمة أدنى ('+ra.toFixed(0)+' إلى '+rb.toFixed(0)+'). الصعود يفقد زخمه وقد يتبعه تصحيح.')}}
+  // فيبوناتشي
+  let fib=null;
+  {const lh=H[H.length-1],ll=L[L.length-1];
+    if(lh&&ll&&Math.abs(lh.p-ll.p)>=2.5*atr){const up=lh.i>ll.i,hi=lh.p,lo=ll.p,rg=hi-lo,rs=[.236,.382,.5,.618,.786];
+      fib={up,hi,lo,a:up?ll:lh,b:up?lh:ll,levels:rs.map(r=>({r,p:up?hi-r*rg:lo+r*rg}))};
+      const pct=up?(hi-c)/rg:(c-lo)/rg;fib.pct=pct;
+      if(up){if(pct>=.3&&pct<=.65){cs+=6;add('u','السعر يصحح '+(pct*100).toFixed(0)+'% من آخر موجة صاعدة ('+fp(lo)+' إلى '+fp(hi)+'): تصحيح صحي ضمن منطقة 0.382 إلى 0.618 حيث يبحث المشترون عن دخول. أعمق من 0.786 يعني فشل الموجة.')}
+        else if(pct>.786){cs-=10;add('d','التصحيح تجاوز 78.6% من الموجة الصاعدة: الموجة تفقد صلاحيتها، وكسر '+fp(lo)+' يلغيها كلياً.')}
+        else if(pct<.2)add('n','السعر قرب قمة الموجة ('+fp(hi)+'). الدخول هنا بعيد عن الدعم، والأفضل انتظار تصحيح نحو '+fp(fib.levels[1].p)+' أو اختراق مؤكد.')}
+      else{if(pct>=.3&&pct<=.65)add('d','ارتداد '+(pct*100).toFixed(0)+'% من موجة هابطة ('+fp(hi)+' إلى '+fp(lo)+'): منطقة 0.382 إلى 0.618 هي مقاومة محتملة، وفشل السعر عندها يعيد الهبوط.');else if(pct>.786){cs+=6;add('u','الارتداد تجاوز 78.6% من الموجة الهابطة: الموجة الهابطة تكاد تُلغى.')}}}}
+  // خط الاتجاه
+  const tl={sup:null,res:null};
+  if(l2.length===2&&l2[1].p>l2[0].p&&i-l2[0].i<=200){const sl=(l2[1].p-l2[0].p)/(l2[1].i-l2[0].i);tl.sup={a:l2[0],b:l2[1],sl,at:l2[1].p+sl*(i-l2[1].i)}}
+  if(h2.length===2&&h2[1].p<h2[0].p&&i-h2[0].i<=200){const sl=(h2[1].p-h2[0].p)/(h2[1].i-h2[0].i);tl.res={a:h2[0],b:h2[1],sl,at:h2[1].p+sl*(i-h2[1].i)}}
+  if(tl.sup){const d=c-tl.sup.at;add(d>=0?'u':'d',d>=0?'خط الدعم الصاعد (يربط آخر قاعين) عند '+fp(tl.sup.at)+' والسعر فوقه. كسره بإغلاق شمعة إنذار.':'السعر كسر خط الدعم الصاعد ('+fp(tl.sup.at)+'): إشارة ضعف.');if(d<0)cs-=8}
+  if(tl.res){const d=c-tl.res.at;add(d<=0?'d':'u',d<=0?'خط المقاومة الهابط (يربط آخر قمتين) عند '+fp(tl.res.at)+' والسعر تحته. اختراقه بحجم يعني بداية تغيّر.':'السعر اخترق خط المقاومة الهابط ('+fp(tl.res.at)+'): إشارة قوة.');if(d>0)cs+=8}
+  // الحجم
+  let upV=0,dnV=0;for(let k=Math.max(0,i-19);k<=i;k++){const x=C[k];if(x.c>=x.o)upV+=x.v;else dnV+=x.v}
+  const vr=upV/((upV+dnV)||1);
+  if(vr>=.58){cs+=8;add('u','الحجم يدعم الشراء: '+(vr*100).toFixed(0)+'% من حجم آخر 20 شمعة في شموع صاعدة.')}
+  else if(vr<=.42){cs-=8;add('d','الحجم يدعم البيع: '+((1-vr)*100).toFixed(0)+'% من حجم آخر 20 شمعة في شموع هابطة.')}
+  else add('n','الحجم متوازن بين المشترين والبائعين.');
+  // اختراق / كسر مستوى
+  let brk=null;
+  for(const lv of A.levels){for(let k=i;k>=Math.max(1,i-8);k--){const up=C[k-1].c<lv.p&&C[k].c>=lv.p,dn=C[k-1].c>lv.p&&C[k].c<=lv.p;
+    if(up&&c>=lv.p&&c-lv.p<2*atr){const vol=A.vma[k]&&C[k].v>1.3*A.vma[k];brk={t:'up',p:lv.p,k,vol};break}
+    if(dn&&c<=lv.p&&lv.p-c<2*atr){const vol=A.vma[k]&&C[k].v>1.3*A.vma[k];brk={t:'dn',p:lv.p,k,vol};break}}if(brk)break}
+  if(brk){const ago=i-brk.k;if(brk.t==='up'){cs+=brk.vol?12:6;add('u','اختراق مستوى '+fp(brk.p)+' قبل '+ago+' شمعة'+(brk.vol?' بحجم أعلى من المعتاد (اختراق مؤكد).':' لكن بحجم عادي (يحتاج تأكيداً).')+' عودة السعر لاختبار المستوى من فوق وثباته فرصة دخول أسلم.')}
+    else{cs-=brk.vol?12:6;add('d','كسر مستوى '+fp(brk.p)+' قبل '+ago+' شمعة'+(brk.vol?' بحجم مرتفع (كسر مؤكد).':' بحجم عادي.')+' صار المستوى مقاومة محتملة.')}}
+  // الشموع
+  const pt=[];for(let k=Math.max(0,i-2);k<=i;k++)for(const p of A.pat[k])pt.push(p);
+  if(pt.length){const b=pt.reduce((a,p)=>a+p.b,0);cs+=clamp(b,-2,2)*4;add(b>0?'u':b<0?'d':'n','أنماط شموع حديثة: '+[...new Set(pt.map(p=>p.name))].join('، ')+'.')}
+  // RSI
+  const rs=A.rs[i];if(rs>=75){cs-=8;add('d','RSI = '+rs.toFixed(0)+': تشبع شرائي شديد. الدخول الجديد هنا مخاطرته أعلى والأفضل جني جزء.')}else if(rs<=25){cs+=8;add('u','RSI = '+rs.toFixed(0)+': تشبع بيعي شديد، وارتداد فني وارد (لا يعني انتهاء الهبوط).')}
+  // قوة نسبية مقابل بيتكوين
+  let rs7=NaN,rs30=NaN;if(sym!=='BTC'){rs7=retOver(sym,168)-retOver('BTC',168);rs30=retOver(sym,720)-retOver('BTC',720);
+    if(isFinite(rs30)){if(rs30>.05){cs+=5;add('u','أقوى من بيتكوين خلال 30 يوماً بفارق '+(rs30*100).toFixed(1)+'%: قيادة نسبية تُحسب لصالحها.')}else if(rs30<-.05){cs-=5;add('d','أضعف من بيتكوين خلال 30 يوماً بفارق '+(Math.abs(rs30)*100).toFixed(1)+'%: تتأخر عن السوق.')}else add('n','أداؤها قريب من بيتكوين خلال 30 يوماً.')}}
+  // تقاطع الأطر الزمنية
+  const mtf=[];for(const o of tfOptions(sym)){if(o.f===f){mtf.push({label:o.label,s:ts});continue}const B=getA(sym,o.f);mtf.push({label:o.label,s:trendSign(B)})}
+  const conf=mtf.length?mtf.reduce((a,x)=>a+x.s,0)/mtf.length:0;
+  if(mtf.length>1){cs+=conf*8;const all=mtf.every(x=>x.s>0)?'u':mtf.every(x=>x.s<0)?'d':'n';add(all,'الأطر الزمنية: '+mtf.map(x=>x.label+' '+(x.s>0?'صاعد':x.s<0?'هابط':'محايد')).join(' · ')+(all==='u'?'. توافق كامل صاعد، وهذا يرفع جودة الإشارة.':all==='d'?'. توافق كامل هابط.':'. لا توافق كامل، فخفّف الثقة.'))}
+  cs=clamp(Math.round(cs),-100,100);
+  const total=Math.round(.5*cs+.5*R.score);
+  const label=total>=45?'صاعد بقوة':total>=15?'ميل صاعد':total>-15?'محايد / انتظار':total>-45?'ميل هابط':'هابط بقوة';
+  const lvUp=A.levels.filter(l=>l.p>c*1.001),lvDn=A.levels.filter(l=>l.p<c*.999).reverse();
+  const up1=R.res?R.res.p:c+2*atr,dn1=R.sup?R.sup.p:c-2*atr;
+  const upNext=lvUp.find(l=>l.p>up1*1.003),dnNext=lvDn.find(l=>l.p<dn1*.997);
+  const sc={up:{trig:up1,t1:upNext?upNext.p:up1+2*atr,t2:upNext&&lvUp.find(l=>l.p>upNext.p*1.003)?lvUp.find(l=>l.p>upNext.p*1.003).p:up1+4*atr},
+            dn:{trig:dn1,t1:dnNext?dnNext.p:dn1-2*atr,t2:dnNext&&lvDn.find(l=>l.p<dnNext.p*.997)?lvDn.find(l=>l.p<dnNext.p*.997).p:dn1-4*atr}};
+  const chartStop=(struct==='up'&&l2.length&&l2[1].p<c)?l2[1].p-.3*atr:(L.length&&L[L.length-1].p<c?L[L.length-1].p-.3*atr:c-2*atr);
+  return {A,R,i,c,atr,cs,total,label,struct,adx,pdi,mdi,squeeze,bwp,div,fib,tl,vr,brk,bos,rs7,rs30,mtf,conf,ls,sc,chartStop,swH:H.slice(-4),swL:L.slice(-4),bt:backtestBuy(A),rsi:rs}}
+
+function drawMC(cv,K,row,W,H,dpr){
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.fillStyle=COL.bg;g.fillRect(0,0,W,H);g.direction='ltr';
+  const A=K.A,n=A.n,N=Math.min(n,W<520?64:110),s0=n-N,padL=6,padR=60,rsiH=56,axisH=18,mainH=H-rsiH-axisH-8,slot=(W-padL-padR)/N,X=i=>padL+(i-s0+.5)*slot,c=K.c;
+  let mn=Infinity,mx=-Infinity;for(let i=s0;i<n;i++){mn=Math.min(mn,A.C[i].l);mx=Math.max(mx,A.C[i].h)}
+  const near=v=>isFinite(v)&&Math.abs(v-c)/c<.25;
+  if(row){for(const v of [row.p.avg,row.stop])if(near(v)){mn=Math.min(mn,v);mx=Math.max(mx,v)}}
+  const pd=(mx-mn)*.07||mx*.01;mn-=pd;mx+=pd;const Y=p=>6+(mx-p)/(mx-mn)*(mainH-6),ok=p=>p>=mn&&p<=mx;
+  g.font='10.5px "IBM Plex Mono",monospace';g.textBaseline='middle';g.textAlign='left';
+  for(let k=0;k<=4;k++){const p=mn+(mx-mn)*k/4,y=Math.round(Y(p))+.5;g.strokeStyle=COL.grid;g.lineWidth=1;g.beginPath();g.moveTo(padL,y);g.lineTo(W-padR,y);g.stroke();g.fillStyle=COL.text;g.fillText(fp(p),W-padR+5,y)}
+  // حجم
+  let mv=0;for(let i=s0;i<n;i++)mv=Math.max(mv,A.C[i].v);const vh=mainH*.14;
+  for(let i=s0;i<n;i++){const x=A.C[i];g.fillStyle=x.c>=x.o?'rgba(43,212,160,.2)':'rgba(240,100,122,.2)';const hh=x.v/(mv||1)*vh;g.fillRect(X(i)-slot*.35,mainH-hh,slot*.7,hh)}
+  // فيبوناتشي
+  if(K.fib){g.setLineDash([2,4]);g.textAlign='left';for(const L of K.fib.levels){if(!ok(L.p))continue;const y=Math.round(Y(L.p))+.5;g.strokeStyle='rgba(181,140,255,.5)';g.beginPath();g.moveTo(padL,y);g.lineTo(W-padR,y);g.stroke();g.fillStyle='rgba(181,140,255,.9)';g.fillText('F'+L.r,padL+4,y-6)}g.setLineDash([])}
+  // دعم ومقاومة
+  g.setLineDash([6,4]);for(const l of [...A.levels].sort((a,b)=>Math.abs(a.p-c)-Math.abs(b.p-c)).slice(0,4)){if(!ok(l.p))continue;const y=Math.round(Y(l.p))+.5,res=l.p>c;g.strokeStyle=res?'rgba(240,100,122,.7)':'rgba(43,212,160,.7)';g.beginPath();g.moveTo(padL,y);g.lineTo(W-padR,y);g.stroke();g.fillStyle=res?COL.dn:COL.up;g.textAlign='right';g.fillText((res?'R ':'S ')+fp(l.p),W-padR-4,y-7)}g.setLineDash([]);
+  // خطوط الاتجاه
+  const line=(t,col)=>{if(!t)return;const y1=X(Math.max(t.a.i,s0)),yy=p=>Y(p);const val=i=>t.b.p+t.sl*(i-t.b.i);const ia=Math.max(t.a.i,s0);g.strokeStyle=col;g.lineWidth=1.4;g.beginPath();g.moveTo(X(ia),yy(val(ia)));g.lineTo(X(n-1),yy(val(n-1)));g.stroke()};
+  g.save();g.beginPath();g.rect(padL,0,W-padL-padR,mainH);g.clip();line(K.tl.sup,'rgba(43,212,160,.9)');line(K.tl.res,'rgba(240,100,122,.9)');g.restore();
+  // المتوسطات
+  const ln=(arr,col)=>{g.beginPath();g.strokeStyle=col;g.lineWidth=1.3;let st=false;for(let i=s0;i<n;i++){if(isNaN(arr[i]))continue;const x=X(i),y=Y(arr[i]);st?g.lineTo(x,y):g.moveTo(x,y);st=true}g.stroke()};
+  ln(A.e20,COL.acc);ln(A.e50,COL.blue);
+  // الشموع
+  for(let i=s0;i<n;i++){const x=A.C[i],up=x.c>=x.o,col=up?COL.up:COL.dn,cx=X(i);g.strokeStyle=col;g.fillStyle=col;g.lineWidth=1;g.beginPath();g.moveTo(Math.round(cx)+.5,Y(x.h));g.lineTo(Math.round(cx)+.5,Y(x.l));g.stroke();const bt=Y(Math.max(x.o,x.c)),bh=Math.max(1,Math.abs(Y(x.o)-Y(x.c)));g.fillRect(cx-slot*.34,bt,slot*.68,bh)}
+  // قمم وقيعان
+  const tri=(i,p,up)=>{if(i<s0)return;const x=X(i),y=Y(p)+(up?-9:9);g.fillStyle=up?'rgba(240,100,122,.95)':'rgba(43,212,160,.95)';g.beginPath();if(up){g.moveTo(x,y+5);g.lineTo(x-4,y-3);g.lineTo(x+4,y-3)}else{g.moveTo(x,y-5);g.lineTo(x-4,y+3);g.lineTo(x+4,y+3)}g.closePath();g.fill()};
+  for(const s of K.swH)tri(s.i,s.p,true);for(const s of K.swL)tri(s.i,s.p,false);
+  // خطوط المحفظة
+  const hl=(p,col,lab,dash)=>{if(!isFinite(p)||!ok(p))return;const y=Math.round(Y(p))+.5;g.setLineDash(dash||[]);g.strokeStyle=col;g.lineWidth=1.3;g.beginPath();g.moveTo(padL,y);g.lineTo(W-padR,y);g.stroke();g.setLineDash([]);g.fillStyle=col;g.textAlign='left';g.fillRect(W-padR+1,y-8,padR-2,16);g.fillStyle='#0a111d';g.fillText(lab,W-padR+4,y)};
+  if(row){hl(row.p.avg,'#cdd8ee','AVG',[3,3]);hl(row.stop,COL.dn,'SL',[]);}
+  hl(c,K.A.C[n-1].c>=K.A.C[n-1].o?COL.up:COL.dn,fp(c),[]);
+  // محور الوقت
+  g.fillStyle=COL.text;g.textAlign='center';const step=Math.max(1,Math.ceil(90/slot));for(let i=s0+Math.floor(step/2);i<n;i+=step)g.fillText(fmtT(A.C[i].t,A.ms),X(i),mainH+axisH/2+2);
+  // RSI
+  const ry=mainH+axisH+4,rh=rsiH-4,RY=v=>ry+(100-v)/100*rh;
+  g.strokeStyle=COL.grid;g.lineWidth=1;for(const v of [30,70]){g.beginPath();g.moveTo(padL,Math.round(RY(v))+.5);g.lineTo(W-padR,Math.round(RY(v))+.5);g.stroke()}
+  g.fillStyle=COL.text;g.textAlign='left';g.fillText('RSI '+(isFinite(K.rsi)?K.rsi.toFixed(0):''),W-padR+5,ry+8);
+  g.beginPath();g.strokeStyle=COL.violet;g.lineWidth=1.3;let st=false;for(let i=s0;i<n;i++){if(isNaN(A.rs[i]))continue;const x=X(i),y=RY(A.rs[i]);st?g.lineTo(x,y):g.moveTo(x,y);st=true}g.stroke();
+  if(K.div&&K.div.a.i>=s0){const col=K.div.t==='bull'?COL.up:COL.dn;g.strokeStyle=col;g.lineWidth=2;g.beginPath();g.moveTo(X(K.div.a.i),RY(A.rs[K.div.a.i]));g.lineTo(X(K.div.b.i),RY(A.rs[K.div.b.i]));g.stroke();g.strokeStyle=col;g.setLineDash([3,3]);g.lineWidth=1.3;g.beginPath();g.moveTo(X(K.div.a.i),Y(K.div.a.p)+(K.div.t==='bull'?9:-9));g.lineTo(X(K.div.b.i),Y(K.div.b.p)+(K.div.t==='bull'?9:-9));g.stroke();g.setLineDash([])}
+}
+
+function mcPosLines(K,row){
+  const L=[],c=K.c,sc=K.sc;
+  if(!row){return L}
+  const p=row.p;
+  L.push({k:row.k==='u'?'u':row.k==='d'?'d':'n',t:'توصية محفظتك لهذه العملة: «'+row.act+'». عندك '+qtyFmt(p.qty)+' '+p.sym+' (≈ '+usd(row.val)+') بمتوسط شراء '+fp(p.avg)+' ('+(row.pnl>=0?'ربح ':'خسارة ')+Math.abs(row.pnl).toFixed(1)+'%).'});
+  if(row.sellPct>0)L.push({k:'d',t:'من الشارت والمؤشرات معاً: بع نحو '+Math.round(row.sellPct)+'% = '+qtyFmt(p.qty*row.sellPct/100)+' '+p.sym+' (≈ '+usd(row.sellAmt)+'). إن أردت سعراً أفضل ضع أمر بيع محدد عند '+fp(Math.min(sc.up.trig,c+.8*K.atr))+'.'});
+  if(row.buyAmt>0)L.push({k:'u',t:'فرصة تعزيز: أضف '+usd(row.buyAmt)+' على دفعتين: نصفه الآن والنصف عند ارتداد قرب '+fp(row.dip)+'.'});
+  L.push({k:'n',t:'وقف الخسارة: من المحفظة '+fp(row.stop)+' ومن بنية الشارت '+fp(K.chartStop)+' (تحت آخر قاع مهم). اعتمد الأقرب للسعر إن كنت تفضل حماية أكبر، والأبعد إن كنت تتحمل تذبذباً أكثر.'});
+  return L}
+
+function renderMyCharts(){
+  const box=$('mcList'),sum=$('mcSummary');if(!box)return;
+  const P=pfAnalyze(),rows=P.rows;
+  if(!rows.length){sum.replaceChildren();box.replaceChildren(h('div',{class:'card'},h('h2',null,'لا عملات في محفظتك بعد'),h('p',{class:'muted',style:'margin:6px 0 10px'},'أضف العملات التي تتداول فيها من صفحة «محفظتي»، وسيحلل التطبيق شارت كل واحدة منها تلقائياً.'),h('a',{class:'btn pri',href:'#portfolio',style:'display:inline-block;text-decoration:none'},'اذهب إلى محفظتي')));return}
+  const kids=[],srows=[];
+  for(const r of rows){
+    const sym=r.p.sym,opts=tfOptions(sym);let f=MC.f[sym];if(!opts.some(o=>o.f===f))f=(opts.find(o=>o.f===S.f)||opts.find(o=>o.f===4)||opts[0]).f;MC.f[sym]=f;
+    const K=readChart(sym,f),d=S.data[sym];
+    srows.push({sym,K,r});
+    const cls=K.total>=15?'u':K.total<=-15?'d':'n';
+    const cv=h('canvas',{class:'mccv',style:'width:100%;height:'+(innerWidth<520?300:380)+'px;display:block;border-radius:8px','aria-label':'شارت '+sym+' محلل تلقائياً'});
+    const tfs=h('div',{class:'seg',role:'group','aria-label':'الإطار الزمني'},...opts.map(o=>h('button',{type:'button','aria-pressed':String(o.f===f),onclick:()=>{MC.f[sym]=o.f;renderMyCharts()}},o.label)));
+    const tile=(l,v,st,k)=>h('div',{class:'tile '+(k||'')},h('small',null,l),h('b',{class:/^[-+\d.\s\/×%A-Za-z]+$/.test(String(v))?'mono':''},v),h('span',{class:'st '+(k==='u'?'up':k==='d'?'dn':'muted')},st));
+    const stT={up:'صاعدة',down:'هابطة',mixed:'متداخلة'};
+    const tiles=h('div',{class:'tiles',style:'margin-top:12px'},
+      tile('درجة قراءة الشارت',(K.cs>0?'+':'')+K.cs,'من -100 إلى +100',K.cs>=15?'u':K.cs<=-15?'d':''),
+      tile('الحكم المجمّع',K.label,'الشارت + المؤشرات ('+K.total+')',cls),
+      tile('بنية السوق',stT[K.struct],'قمم وقيعان',K.struct==='up'?'u':K.struct==='down'?'d':''),
+      tile('قوة الاتجاه ADX',isFinite(K.adx)?K.adx.toFixed(0):'—',K.adx>=25?'قوي':K.adx<18?'عرضي':'متوسط',''),
+      tile('الحالة',K.squeeze?'ضغط تذبذب':'عادية','بولينجر',K.squeeze?'ac':''),
+      tile('الدايفرجنس',K.div?(K.div.t==='bull'?'شرائي':'بيعي'):'لا يوجد','RSI مقابل السعر',K.div?(K.div.t==='bull'?'u':'d'):''),
+      tile('تدفق الحجم',(K.vr*100).toFixed(0)+'% شراء','آخر 20 شمعة',K.vr>=.58?'u':K.vr<=.42?'d':''),
+      tile('توافق الأطر',(K.conf>0?'+':'')+K.conf.toFixed(2),K.mtf.length+' أطر',K.conf>.3?'u':K.conf<-.3?'d':''));
+    const sc=K.sc,fmtL=(a)=>a.map(v=>fp(v)).join(' ثم ');
+    const scen=h('div',{class:'two',style:'margin-top:12px'},
+      h('div',{class:'note',style:'border-color:var(--up)'},h('b',{class:'up'},'سيناريو الصعود'),h('div',{class:'small',style:'margin-top:4px'},'التأكيد: إغلاق شمعة '+ivl(K.A.ms)+' فوق '+fp(sc.up.trig)+'. الأهداف: '+fmtL([sc.up.t1,sc.up.t2])+'. يبطل السيناريو عند كسر '+fp(K.chartStop)+'.')),
+      h('div',{class:'note',style:'border-color:var(--dn)'},h('b',{class:'dn'},'سيناريو الهبوط'),h('div',{class:'small',style:'margin-top:4px'},'التأكيد: إغلاق شمعة '+ivl(K.A.ms)+' تحت '+fp(sc.dn.trig)+'. الدعوم التالية: '+fmtL([sc.dn.t1,sc.dn.t2])+'. يبطل السيناريو باستعادة '+fp(sc.up.trig)+'.')));
+    const reads=h('div',{class:'list',style:'margin-top:12px'},...K.ls.map(x=>h('div',{class:'item'},h('span',{class:'pill '+(x.k==='u'?'u':x.k==='d'?'d':'n'),style:'flex:none'},x.k==='u'?'إيجابي':x.k==='d'?'سلبي':x.k==='ac'?'تنبيه':'محايد'),h('div',{class:'small',style:'flex:1'},x.t))));
+    const pos=mcPosLines(K,r);
+    const posBox=h('div',{class:'note',style:'margin-top:12px'},h('b',null,'تعليماتك كمستثمر في هذه العملة'),...pos.map(x=>h('p',{class:'small '+(x.k==='u'?'up':x.k==='d'?'dn':''),style:'margin:6px 0 0'},x.t)));
+    const bt=K.bt;
+    const btTxt=bt.cnt>=5?'اختبار تاريخي على بيانات '+sym+' الحالية: عند توفر شروط شراء مشابهة (اتجاه صاعد وRSI معتدل وماكد موجب) حدث ذلك '+bt.cnt+' مرة، وربحت '+(bt.win*100).toFixed(0)+'% منها بعد '+bt.fw+' شموع بمتوسط '+(bt.avg*100).toFixed(2)+'% مقابل '+(bt.base*100).toFixed(2)+'% لأي دخول عشوائي، وأسوأ حالة '+(bt.worst*100).toFixed(1)+'%. '+(d.src==='demo'?'تنبيه: هذه بيانات تجريبية فالنتيجة لا تعني شيئاً.':'الماضي لا يضمن المستقبل.'):'عدد حالات الاختبار التاريخي قليل، فلا يُعتمد عليه.';
+    const aiOut=h('div',{class:'ai-out',style:'margin-top:10px'});
+    const aiBtn=h('button',{class:'btn pri ai-btn',type:'button',onclick:()=>{
+      const ctx=ctxText(sym)+'\nقراءة الشارت الآلية: '+K.ls.map(x=>x.t).join(' | ')+'\nسيناريو صعود: فوق '+fp(sc.up.trig)+' أهداف '+fmtL([sc.up.t1,sc.up.t2])+' | سيناريو هبوط: تحت '+fp(sc.dn.trig)+' دعوم '+fmtL([sc.dn.t1,sc.dn.t2])+'\nمركز المستخدم: '+qtyFmt(r.p.qty)+' '+sym+' بمتوسط '+fp(r.p.avg)+' | توصية المحفظة الآلية: '+r.act;
+      aiText('أنت محلل فني محترف. اعتماداً على القراءة الآلية التالية لشارت عملة يملكها المستخدم، اكتب تقييماً مركزاً: ما القصة التي يرويها الشارت، أقوى نقطة وأضعف نقطة في الصورة، هل تتعارض أي إشارات، ما الذي يجب مراقبته، وماذا تفعل بمركزه (احتفاظ، تخفيف، تعزيز) مع أرقام. لا تخترع بيانات غير موجودة.\n\n'+ctx+'\n\n'+STYLE_RULES,aiOut)}},'تقييم معمّق بالذكاء الاصطناعي');
+    kids.push(h('section',{class:'card mc-card'},
+      h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},
+        h('div',{class:'row'},h('h2',null,sym),h('span',{class:'muted small'},d.name),h('span',{class:'mono'},fp(K.c)),h('span',{class:'pill '+cls,style:'font-size:14px'},K.label)),tfs),
+      h('div',{style:'margin-top:10px'},cv),
+      h('div',{class:'legend'},h('span',null,h('i',{style:'background:var(--acc)'}),'EMA 20'),h('span',null,h('i',{style:'background:var(--blue)'}),'EMA 50'),h('span',null,h('i',{style:'background:var(--dn)'}),'R مقاومة'),h('span',null,h('i',{style:'background:var(--up)'}),'S دعم'),h('span',null,h('i',{style:'background:var(--violet)'}),'F فيبوناتشي'),h('span',null,'AVG متوسط شرائك'),h('span',null,'SL وقف الخسارة'),h('span',null,'▲ قمم ▼ قيعان')),
+      tiles,reads,scen,posBox,
+      h('p',{class:'muted small',style:'margin:12px 0 0'},btTxt),
+      h('div',{class:'row',style:'margin-top:10px'},aiBtn),aiOut));
+    r._cv=cv;r._K=K;
+  }
+  // ملخص
+  const order=[...srows].sort((a,b)=>a.K.total-b.K.total);
+  sum.replaceChildren(h('div',{class:'card'},h('h2',null,'ملخص شارتات محفظتك'),
+    h('p',{class:'muted small',style:'margin:4px 0 10px'},'يقرأ التطبيق شارت كل عملة في محفظتك بنفسه: بنية القمم والقيعان، الدعم والمقاومة، خطوط الاتجاه، فيبوناتشي، الدايفرجنس، الحجم، الاختراقات، والأطر الزمنية. يتجدد تلقائياً مع الأسعار. تحليل تعليمي وليس نصيحة مالية.'),
+    h('div',{class:'list'},...[...srows].sort((a,b)=>b.r.val-a.r.val).map(({sym,K,r})=>h('a',{class:'item',href:'#mycharts',style:'text-decoration:none;color:inherit',onclick:e=>{e.preventDefault();const el=[...document.querySelectorAll('.mc-card h2')].find(x=>x.textContent===sym);if(el)el.scrollIntoView({behavior:'smooth',block:'start'})}},h('div',null,h('b',null,sym),' ',h('span',{class:'muted small'},'وزنها '+r.w.toFixed(0)+'% · '+K.ls.filter(x=>x.k==='u').length+' إيجابي / '+K.ls.filter(x=>x.k==='d').length+' سلبي')),h('span',{class:'pill '+(K.total>=15?'u':K.total<=-15?'d':'n')},K.label+' ('+K.total+')'))))));
+  box.replaceChildren(...kids);
+  const dpr=Math.min(2,devicePixelRatio||1);
+  for(const r of rows){if(r._cv)drawMC(r._cv,r._K,r,r._cv.clientWidth||600,r._cv.clientHeight||340,dpr)}
+  applyAI()}
+let MC_RS=0;window.addEventListener('resize',()=>{if(S.page!=='mycharts')return;clearTimeout(MC_RS);MC_RS=setTimeout(renderMyCharts,250)});
+
 /* ============ التوجيه والتشغيل ============ */
 function fillAssets(){$('nAsset').replaceChildren(h('option',{value:'ALL'},'كل العملات'),...Object.keys(S.data).map(k=>h('option',{value:k},k)))}
 function renderAll(){
   renderHeader();fillAssets();
   const p=S.page;
-  if(p==='candles')renderCandles();else if(p==='overview')renderOverview();else if(p==='whales')renderWhales();else if(p==='news')renderNews();else if(p==='advice')renderAdvice();else if(p==='portfolio')renderPortfolio();else if(p==='data')renderData();
+  if(p==='candles')renderCandles();else if(p==='overview')renderOverview();else if(p==='whales')renderWhales();else if(p==='news')renderNews();else if(p==='advice')renderAdvice();else if(p==='portfolio')renderPortfolio();else if(p==='mycharts')renderMyCharts();else if(p==='data')renderData();
   applyAI()}
 function route(){
-  const p=(location.hash||'#candles').slice(1),ok=['candles','portfolio','overview','whales','news','image','advice','data'];S.page=ok.includes(p)?p:'candles';
+  const p=(location.hash||'#candles').slice(1),ok=['candles','portfolio','mycharts','overview','whales','news','image','advice','data'];S.page=ok.includes(p)?p:'candles';
   document.querySelectorAll('.page').forEach(e=>e.classList.toggle('on',e.id==='p-'+S.page));
   document.querySelectorAll('#nav a').forEach(a=>{if(a.dataset.p===S.page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
   renderAll()}
