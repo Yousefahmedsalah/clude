@@ -143,6 +143,7 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
     <label class="f" style="flex-direction:row;align-items:center;gap:8px">العملة <select id="sym" aria-label="العملة"></select></label>
     <div class="seg" id="tfseg" role="group" aria-label="الإطار الزمني"></div>
     <span id="demoBadge" class="badge"></span>
+    <span id="autoStamp" class="muted small"></span>
     <select id="srcSel" aria-label="مصدر الأسعار"><option value="auto">المصدر: تلقائي (Binance ثم Bybit)</option><option value="binance">المصدر: Binance</option><option value="bybit">المصدر: Bybit</option></select>
   </div>
 </div></header>
@@ -225,6 +226,7 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
 
 <!-- ===== الأخبار والقرارات ===== -->
 <section class="page" id="p-news">
+  <div class="card" id="nwLive" style="margin-bottom:16px"></div>
   <div class="two">
     <div class="card"><h2>مؤشر تأثير الأخبار على <span id="nwSym"></span></h2>
       <div id="nwGauge"></div>
@@ -509,7 +511,7 @@ const EV_TYPES=['قرار فائدة / سياسة نقدية','بيانات اق
 const TPL=[['قرار فائدة','قرار فائدة / سياسة نقدية'],['بيانات التضخم','بيانات اقتصادية (تضخم، وظائف)'],['تدفقات ETF','صناديق ETF'],['قرار تنظيمي','تشريع أو تنظيم'],['هاك','اختراق أو هاك'],['إدراج جديد','إدراج على منصة']];
 const dayMs=864e5;
 function evMs(e){return Date.parse(e.date+'T12:00:00Z')}
-function newsScore(sym,ref){let s=0;for(const e of S.events){if(e.asset!=='ALL'&&e.asset!==sym)continue;const age=(ref-evMs(e))/dayMs;if(age<-0.5||age>30)continue;s+=(+e.dir)*(+e.str)*Math.pow(.5,Math.max(0,age)/5)}return {s:2*tanh(s/5),raw:s}}
+function newsScore(sym,ref){let s=0;for(const e of S.events){if(e.asset!=='ALL'&&e.asset!==sym)continue;const age=(ref-evMs(e))/dayMs;if(age<-0.5||age>30)continue;s+=(+e.dir)*(+e.str)*(e.auto?.5:1)*Math.pow(.5,Math.max(0,age)/5)}return {s:2*tanh(s/5),raw:s}}
 function whaleScore(A){
   const n=A.n,ref=A.C[n-1].t;let vs=0;
   for(const w of A.whale){if(w.i<n-40)continue;vs+=w.dir*Math.min(w.z,6)/6*Math.exp(-(n-1-w.i)/15)}
@@ -770,12 +772,12 @@ function renderWhales(){
 
 /* ============ عرض: الأخبار ============ */
 function renderNews(){
-  $('nwSym').textContent=S.sym;const A=getA(S.sym,S.f),NS=newsScore(S.sym,A.C[A.n-1].t);
+  renderNewsLive();$('nwSym').textContent=S.sym;const A=getA(S.sym,S.f),NS=newsScore(S.sym,A.C[A.n-1].t);
   $('nwGauge').replaceChildren(h('div',{class:'sig '+(NS.s>.6?'up':NS.s<-.6?'dn':'ac')},NS.s>.6?'أثر إيجابي':NS.s<-.6?'أثر سلبي':'أثر محايد'),h('div',{class:'gauge'},h('i',{style:`left:${(NS.s+2)/4*100}%`})),h('div',{class:'gl'},h('span',null,'ضاغط'),h('span',null,'محايد'),h('span',null,'داعم')));
   const ref=A.C[A.n-1].t,ev=[...S.events].sort((a,b)=>b.date.localeCompare(a.date));
   $('nwList').replaceChildren(...(ev.length?ev.map(e=>{const age=(ref-evMs(e))/dayMs,fut=age<-0.5,w=fut?0:Math.pow(.5,Math.max(0,age)/5);
-    return h('div',{class:'item'},h('div',null,h('b',null,e.title),h('div',{class:'muted small'},e.date+' · '+e.type+' · '+(e.asset==='ALL'?'كل العملات':e.asset)+' · قوة '+e.str+' · '+(fut?'قادم، لم يُحسب بعد':'وزن الأثر الآن '+Math.round(w*100)+'%'))),
-      h('div',{class:'row'},h('span',{class:'pill '+(+e.dir>0?'u':+e.dir<0?'d':'n')},+e.dir>0?'إيجابي':+e.dir<0?'سلبي':'غير واضح'),h('button',{class:'btn sm',onclick:()=>{S.events=S.events.filter(x=>x.id!==e.id);LS.set('mr.events',S.events);renderAll()}},'حذف')))}):[h('div',{class:'empty'},'لا أحداث بعد. أضف أول حدث من النموذج أو حلل خبراً.')]));
+    return h('div',{class:'item'},h('div',null,h('b',e.auto?{dir:'ltr',style:'display:block;text-align:right'}:null,e.title),h('div',{class:'muted small'},(e.auto?'تلقائي · ':'')+e.date+' · '+e.type+' · '+(e.asset==='ALL'?'كل العملات':e.asset)+' · قوة '+e.str+' · '+(fut?'قادم، لم يُحسب بعد':'وزن الأثر الآن '+Math.round(w*100)+'%'))),
+      h('div',{class:'row'},h('span',{class:'pill '+(+e.dir>0?'u':+e.dir<0?'d':'n')},+e.dir>0?'إيجابي':+e.dir<0?'سلبي':'غير واضح'),(e.link?h('a',{class:'btn sm',href:e.link,target:'_blank',rel:'noopener noreferrer',style:'text-decoration:none'},'المصدر'):null),h('button',{class:'btn sm',onclick:()=>{S.events=S.events.filter(x=>x.id!==e.id);LS.set('mr.events',S.events);renderAll()}},'حذف')))}):[h('div',{class:'empty'},'لا أحداث بعد. أضف أول حدث من النموذج أو حلل خبراً.')]));
   applyAI()}
 function setupNews(){
   $('nType').replaceChildren(...EV_TYPES.map(t=>h('option',{value:t},t)));
@@ -1027,10 +1029,12 @@ function liveRender(curChanged,force){
   if(pg==='candles'){if(curChanged){updTicker();redraw()}if(f5)renderCandles()}
   else if(pg==='overview'){if(f5)renderOverview()}
   else if(pg==='whales'||pg==='advice'){const a=document.activeElement;if((force||LV.n%10===0)&&!(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)))pg==='whales'?renderWhales():renderAdvice()}
+  else if(pg==='news'){if(force||LV.n%10===0)renderNews()}
   else if(pg==='mycharts'){if(force||LV.n%10===0)renderMyCharts()}
   else if(pg==='portfolio'){const a=document.activeElement;if((force||LV.n%10===0)&&!(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)))renderPortfolio()}
   if(f5)watchSignals();
-  const d=S.data[S.sym];if(d){const b=$('demoBadge');b.textContent=srcLabel(d)}}
+  const d=S.data[S.sym];if(d){const b=$('demoBadge');b.textContent=srcLabel(d)}
+  const st=$('autoStamp');if(st)st.textContent='التحليل يتجدد تلقائياً · '+fmtT(Date.now(),36e5).slice(-5)+(NW.ok?' · أخبار حية':'')}
 setInterval(()=>{if(!LV.dirty.size)return;let cur=LV.dirty.has(S.sym);for(const s0 of LV.dirty)for(const k of [...CACHE.keys()])if(k.indexOf(s0+'|')===0)CACHE.delete(k);LV.dirty.clear();liveRender(cur)},1000);
 const T_START=Date.now();
 function retryLive(){LV.gaveUp=false;LV.tries=0;LIVE_OK=null;if(LV.ws){const w=LV.ws;LV.ws=null;LV.open=false;try{w.close()}catch(x){}}connectWS(srcOrder()[0]);refreshLive(true)}
@@ -1320,6 +1324,71 @@ function renderMyCharts(){
   applyAI()}
 let MC_RS=0;window.addEventListener('resize',()=>{if(S.page!=='mycharts')return;clearTimeout(MC_RS);MC_RS=setTimeout(renderMyCharts,250)});
 
+/* ============ أخبار تلقائية على مدار الساعة ============ */
+const NEWS_FEEDS=[['CoinDesk','https://www.coindesk.com/arc/outboundfeeds/rss/'],['Cointelegraph','https://cointelegraph.com/rss'],['Decrypt','https://decrypt.co/feed'],['Bitcoin Magazine','https://bitcoinmagazine.com/.rss/full/']];
+const NW={at:0,ok:null,fails:0,n:0,added:0,err:'',busy:false,fng:null,fngAt:0};
+const NW_POS=[[/\b(approv(es|ed|al)|green-?light(s|ed)?)\b/i,2],[/\binflows?\b/i,1.5],[/\b(surge[sd]?|soar(s|ed|ing)?|rall(y|ies|ied)|jump(s|ed)?|climb(s|ed)?|rebound(s|ed)?)\b/i,1.5],[/\b(record high|all-time high|ath)\b/i,2],[/\b(bullish|breakout)\b/i,1.5],[/\b(adopt(s|ed|ion)|partnership|partners?|integrat(es|ed|ion)|launch(es|ed)?|upgrade[sd]?)\b/i,1],[/\b(accumulat(e|es|ed|ion)|buys?|bought|purchase[sd]?)\b/i,1],[/\b(rate cuts?|cuts? rates|easing)\b/i,2],[/\blist(s|ed|ing)\b/i,1],[/\b(institutional|treasury)\b/i,.5]];
+const NW_NEG=[[/\b(hack(ed|s|ers?)?|exploit(ed|s)?|breach(ed)?|stolen|theft|drain(ed)?)\b/i,3],[/\b(bans?|banned|crackdown|lawsuit|sues?|sued|charged|indict(ed|ment)?|fraud|scam|arrest(ed|s)?|investigation|probe)\b/i,2],[/\b(outflows?|withdraw(als|n)?)\b/i,1.5],[/\b(plunge[sd]?|crash(es|ed)?|tumble[sd]?|slump(s|ed)?|sinks?|dump(s|ed)?|sell-?off|collaps(e|es|ed))\b/i,2],[/\b(bearish|breakdown|liquidat(ed|ions?))\b/i,1.5],[/\b(bankrupt(cy)?|insolven(t|cy)|delist(s|ed|ing)?|shuts? down)\b/i,2.5],[/\b(rate hikes?|hawkish|tariffs?)\b/i,2],[/\b(fine[sd]?|penalt(y|ies)|warn(s|ed|ing))\b/i,1]];
+const NW_ALIAS={BTC:/\b(bitcoin|BTC)\b/i,ETH:/\b(ethereum|ether|ETH)\b/i,SOL:/\b(solana|SOL)\b/i,BNB:/\b(BNB|BNB Chain)\b/,XRP:/\b(XRP|ripple)\b/i,DOGE:/\b(dogecoin|DOGE)\b/i,NEAR:/\b(NEAR Protocol|NEAR)\b/,ADA:/\b(cardano|ADA)\b/,AVAX:/\b(avalanche|AVAX)\b/i,LINK:/\b(chainlink|LINK)\b/,DOT:/\b(polkadot|DOT)\b/,LTC:/\b(litecoin|LTC)\b/i,TRX:/\b(TRON|TRX)\b/,SUI:/\b(SUI)\b/,TON:/\b(toncoin|TON)\b/,APT:/\b(aptos|APT)\b/i};
+const NW_TYPES=[[/\betfs?\b/i,'صناديق ETF'],[/\b(hack|exploit|breach|stolen|theft|drain)/i,'اختراق أو هاك'],[/\b(sec|regulat|ban|lawsuit|bill|law|court|congress|senate|legislat|compliance)/i,'تشريع أو تنظيم'],[/\b(fed|rate|inflation|cpi|powell|fomc)/i,'قرار فائدة / سياسة نقدية'],[/\b(list(s|ed|ing)|delist)/i,'إدراج على منصة'],[/\b(upgrade|halving|mainnet|hard fork|testnet)/i,'ترقية شبكة / هالفينج'],[/\b(inflows?|outflows?|treasury|institution|blackrock|fidelity|strategy)/i,'تدفقات مؤسسات'],[/\b(trump|musk|ceo|says|said)\b/i,'تصريح شخصية مؤثرة']];
+function nwHash(s){let h1=2166136261;for(let i=0;i<s.length;i++){h1^=s.charCodeAt(i);h1=Math.imul(h1,16777619)}return 'n'+(h1>>>0).toString(36)}
+function nwClassify(it){
+  const T=it.title,D=it.desc;let sc=0;
+  for(const [re,w] of NW_POS){if(re.test(T))sc+=w*1.5;else if(re.test(D))sc+=w*.5}
+  for(const [re,w] of NW_NEG){if(re.test(T))sc-=w*1.5;else if(re.test(D))sc-=w*.5}
+  const hit=Object.keys(S.data).filter(k=>NW_ALIAS[k]&&NW_ALIAS[k].test(T));
+  const hitD=hit.length?hit:Object.keys(S.data).filter(k=>NW_ALIAS[k]&&NW_ALIAS[k].test(D)&&!/^(NEAR|ADA|LINK|DOT|SUI|TON|APT|SOL|BNB|TRX)$/.test(k));
+  let asset='ALL';if(hitD.length===1)asset=hitD[0];else if(hitD.length>1)asset='ALL';
+  const general=/\b(crypto(currenc(y|ies))?|market|markets|stablecoins?|fed|etfs?|sec|regulat\w*|treasury|bank\w*)\b/i.test(T+' '+D);
+  const dir=sc>0?1:sc<0?-1:0,str=clamp(Math.round(Math.abs(sc)),1,3);
+  const crime=/\b(man|woman|teen|suspect|sentenced|pleads?|jailed|prison|police)\b/i.test(T);
+  let type='أخرى';for(const [re,t] of NW_TYPES)if(re.test(T)){type=t;break}
+  return {dir,str,asset,type,sc,relevant:dir!==0&&!(crime&&asset==='ALL')&&(asset!=='ALL'||general)}}
+async function nwFetchFeed(name,url){
+  const ac=new AbortController(),to=setTimeout(()=>ac.abort(),14000);
+  try{const r=await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent(url),{cache:'no-store',signal:ac.signal});if(!r.ok)throw new Error('HTTP '+r.status);const j=await r.json();if(j.status!=='ok')throw new Error(j.message||'feed');
+    return (j.items||[]).map(it=>({src:name,title:String(it.title||'').trim(),desc:String(it.description||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').slice(0,500),link:it.link||'',guid:it.guid||it.link||it.title,t:Date.parse(String(it.pubDate||'').replace(' ','T')+'Z')})).filter(x=>x.title&&isFinite(x.t))}
+  finally{clearTimeout(to)}}
+async function refreshNews(){
+  if(NW.busy)return;NW.busy=true;let okN=0,items=[];
+  try{const res=await Promise.allSettled(NEWS_FEEDS.map(([n,u])=>nwFetchFeed(n,u)));
+    res.forEach(r=>{if(r.status==='fulfilled'){okN++;items.push(...r.value)}else NW.err=(r.reason&&r.reason.message)||'فشل'});
+    NW.at=Date.now();NW.n=okN;NW.ok=okN>0;if(okN)NW.err='';
+    const have=new Set(S.events.map(e=>e.id)),fresh=[],cut=Date.now()-3*864e5;
+    for(const it of items){if(it.t<cut||it.t>Date.now()+36e5)continue;const id=nwHash(String(it.guid));if(have.has(id))continue;have.add(id);
+      const c=nwClassify(it);if(!c.relevant)continue;
+      fresh.push({id,date:fmtD(it.t),type:c.type,dir:c.dir,str:c.str,asset:c.asset,title:'['+it.src+'] '+it.title,auto:true,link:it.link,t:it.t})}
+    fresh.sort((a,b)=>a.t-b.t);
+    let auto=S.events.filter(e=>e.auto);const manual=S.events.filter(e=>!e.auto);
+    auto=[...auto,...fresh].filter(e=>(Date.now()-(e.t||evMs(e)))<14*864e5).sort((a,b)=>(a.t||evMs(a))-(b.t||evMs(b))).slice(-80);
+    S.events=[...manual,...auto];LS.set('mr.events',S.events);NW.added=fresh.length;
+    const held=new Set(S.pf.holds.map(x=>x.sym));let shown=0;
+    for(const e of fresh.slice().reverse()){if(shown>=3)break;if(e.str<3||Date.now()-e.t>6*36e5)continue;if(e.asset!=='ALL'&&!held.has(e.asset))continue;shown++;toast((e.dir>0?'خبر إيجابي':'خبر سلبي')+' ('+(e.asset==='ALL'?'السوق':e.asset)+'): '+e.title,e.dir>0?'u':'d')}
+  }catch(e){NW.ok=false;NW.err=(e&&e.message)||String(e)}
+  NW.busy=false;
+  try{const r=await fetch('https://api.alternative.me/fng/?limit=2',{cache:'no-store'});const j=await r.json();if(j&&j.data&&j.data[0]){NW.fng={v:+j.data[0].value,cls:j.data[0].value_classification,prev:j.data[1]?+j.data[1].value:null};NW.fngAt=Date.now()}}catch(e){}
+  nwAfter()}
+function nwAfter(){
+  const a=document.activeElement;if(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)){renderNewsLive();return}
+  renderAll()}
+const FNG_AR={'Extreme Fear':'خوف شديد','Fear':'خوف','Neutral':'محايد','Greed':'طمع','Extreme Greed':'طمع شديد'};
+function renderNewsLive(){
+  const b=$('nwLive');if(!b)return;
+  const auto=S.events.filter(e=>e.auto),last=NW.at?fmtT(NW.at,36e5):'—';
+  const st=NW.ok===null?'جاري جلب الأخبار...':NW.ok?'يعمل · آخر تحديث '+last+' · '+NW.n+' من '+NEWS_FEEDS.length+' مصادر · أُضيف '+NW.added+' خبراً جديداً · '+auto.length+' خبر تلقائي مسجّل':'تعذّر الجلب الآن ('+NW.err+'). تُعاد المحاولة كل 10 دقائق. تعمل الأخبار التلقائية على موقع github.io ولا تعمل داخل Claude لأن الاتصال الخارجي محجوب هناك.';
+  const kids=[h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},h('h2',null,'الأخبار التلقائية'),h('span',{class:'pill '+(NW.ok?'u':NW.ok===null?'n':'d')},NW.ok?'مباشر':NW.ok===null?'...':'متوقف')),
+    h('p',{class:'muted small',style:'margin:6px 0 0'},'يقرأ التطبيق عناوين CoinDesk وCointelegraph وDecrypt وBitcoin Magazine كل 10 دقائق، ويصنّف كل خبر (إيجابي أو سلبي، قوته، العملة التي يخصها) تلقائياً بكلمات مفتاحية، ويدخله في التحليل والتوصيات. التصنيف آلي وقد يخطئ، فراجع الخبر الأصلي قبل أي قرار، وتقدر تحذف أي خبر.'),
+    h('p',{class:'small',style:'margin:8px 0 0'},st)];
+  if(NW.fng){const v=NW.fng.v,k=v<=25?'dn':v>=75?'up':'',d=NW.fng.prev!=null?v-NW.fng.prev:0;
+    kids.push(h('p',{class:'small',style:'margin:8px 0 0'},'مؤشر الخوف والطمع: ',h('b',{class:'mono '+k},v),' ('+(FNG_AR[NW.fng.cls]||NW.fng.cls)+(NW.fng.prev!=null?'، '+(d>0?'ارتفع ':d<0?'انخفض ':'ثابت ')+(d?Math.abs(d)+' نقطة عن أمس':'عن أمس'):'')+'). '+(v<=25?'تشاؤم مفرط في السوق قد يسبق ارتداداً، لكنه ليس إشارة شراء وحده.':v>=75?'تفاؤل مفرط يرفع احتمال التصحيح، فتجنب المطاردة.':'')))}
+  b.replaceChildren(...kids)}
+function setupNewsAuto(){
+  setTimeout(refreshNews,2500);setInterval(refreshNews,10*60*1000);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-NW.at>4*60*1000)refreshNews()});
+  window.addEventListener('online',()=>{if(Date.now()-NW.at>60*1000)refreshNews()});
+  // نبض عام: يجدد المؤشرات والتحليلات والنصائح كل 30 ثانية حتى لو لم يتغير السعر
+  setInterval(()=>{if(document.visibilityState!=='visible')return;const a=document.activeElement;if(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))return;liveRender(false,true)},30000)}
+
 /* ============ التوجيه والتشغيل ============ */
 function fillAssets(){$('nAsset').replaceChildren(h('option',{value:'ALL'},'كل العملات'),...Object.keys(S.data).map(k=>h('option',{value:k},k)))}
 function renderAll(){
@@ -1349,6 +1418,7 @@ loadPrefs();
 window.addEventListener('hashchange',route);
 route();
 setupLive();
+setupNewsAuto();
 (async()=>{if(await loadSnapshot()){CACHE.clear();if(!S.data[S.sym])S.sym='BTC';renderAll()}await refreshLive(false);connectWS(srcOrder()[0])})();
 </script>
 </body>
