@@ -968,7 +968,7 @@ const EX={
   Bybit:{
     async klines(s,lim){const j=await getJ(BY+'kline?category=spot&symbol='+s+'USDT&interval=60&limit='+(lim||1000));if(j.retCode!==0||!j.result||!j.result.list)throw new Error('Bybit '+j.retCode);
       return j.result.list.map(x=>({t:+x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[5],tb:null})).sort((a,b)=>a.t-b.t)},
-    async book(s){const [tr,dp]=await Promise.all([getJ(BY+'recent-trade?category=linear&symbol='+s+'USDT&limit=1000'),getJ(BY+'orderbook?category=spot&symbol='+s+'USDT&limit=200')]);
+    async book(s){const [tr,dp]=await Promise.all([getJ(BY+'recent-trade?category=spot&symbol='+s+'USDT&limit=1000'),getJ(BY+'orderbook?category=spot&symbol='+s+'USDT&limit=200')]);
       if(tr.retCode!==0||dp.retCode!==0)throw new Error('Bybit');
       return {tr:tr.result.list.map(x=>({t:+x.time,p:+x.price,n:+x.price*+x.size,buy:x.side==='Buy'})),bids:dp.result.b.map(x=>[+x[0],+x[0]*+x[1]]),asks:dp.result.a.map(x=>[+x[0],+x[0]*+x[1]])}}}
 };
@@ -1046,7 +1046,7 @@ async function verifyWhales(){
   const B=R.bids.filter(x=>x[0]>=lo),A2=R.asks.filter(x=>x[0]<=hi),sB=sum2(B),sA=sum2(A2),wB=B.slice().sort((a,b)=>b[1]-a[1])[0],wA=A2.slice().sort((a,b)=>b[1]-a[1])[0],imb=(sB-sA)/(sB+sA||1),mx=big[big.length-1];
   function sum2(a){return a.reduce((q,x)=>q+x[1],0)}
   out.replaceChildren(h('dl',{class:'kv'},
-    h('dt',null,'المصدر'),h('dd',null,used+(used==='Bybit'?' (الصفقات من العقود الدائمة)':'')),
+    h('dt',null,'المصدر'),h('dd',null,used),
     h('dt',null,'الصفقات الكبيرة (أكبر 2% من آخر '+R.tr.length+' صفقة، خلال '+(span<1?Math.max(1,Math.round(span*60))+' ثانية':span.toFixed(0)+' دقيقة')+')'),h('dd',null,big.length+' صفقة، الحد الأدنى '+usd(th)),
     h('dt',null,'شراء بالتنفيذ'),h('dd',null,h('span',{class:'mono up'},usd(bb))),h('dt',null,'بيع بالتنفيذ'),h('dd',null,h('span',{class:'mono dn'},usd(bs))),
     h('dt',null,'أكبر صفقة'),h('dd',null,h('span',{class:'mono'},usd(mx.n)+(mx.buy?' شراء':' بيع'))),
@@ -1057,7 +1057,7 @@ async function verifyWhales(){
 function setupLive(){
   $('srcSel').value=srcPref();$('srcSel').onchange=e=>{LS.set('mr.srcpref',e.target.value);LIVE_OK=null;LV.gaveUp=false;LV.tries=0;if(LV.ws){const w=LV.ws;LV.ws=null;LV.open=false;try{w.close()}catch(x){}}connectWS(srcOrder()[0]);refreshLive(true)};$('whVerify').onclick=verifyWhales;
   $('tgGo').onclick=()=>{const t=$('tgText').value.trim(),b=$('tgOut');if(t.length<8){b.textContent='الصق نص التوصية أولاً.';return}
-    aiText(`حلل توصية التداول التالية التي وصلت عبر تيليجرام وقيّم مصداقيتها وجودتها اعتماداً على بيانات السوق الموجودة. استخرج: العملة والاتجاه والدخول والوقف والأهداف. ثم قارنها بالسعر الحالي وATR والدعم والمقاومة (هل الدخول قريب من السعر؟ هل الوقف ضيق أو واسع نسبة للتذبذب؟ ما نسبة العائد للمخاطرة؟ هل تتفق مع توصية الأداة؟). ثم اذكر علامات التضليل إن وجدت (وعود بأرباح مضمونة، استعجال، رافعة عالية، غياب الوقف، ترويج لعملة صغيرة) وأعطِ حكماً: متسقة مع البيانات / ضعيفة / خطرة. لا تفترض أن القناة موثوقة، فلا سجل لأدائها لدينا.\n\nنص التوصية:\n"""${t.slice(0,3000)}"""\n\nبيانات السوق للعملة المحددة في التطبيق (${S.sym}):\n${ctxText(S.sym)}\nالأسعار المتاحة للمقارنة لبقية العملات: ${Object.keys(S.data).map(k=>k+' '+fp(lastPx(k))).join(' | ')}\n\n${STYLE_RULES}`,b,{modelTier:'complex'})};
+    aiText(`حلل توصية التداول التالية التي وصلت عبر تيليجرام وقيّم مصداقيتها وجودتها اعتماداً على بيانات السوق الموجودة. استخرج: العملة والدخول والوقف والأهداف. ثم قارنها بالسعر الحالي وATR والدعم والمقاومة (هل الدخول قريب من السعر؟ هل الوقف ضيق أو واسع نسبة للتذبذب؟ ما نسبة العائد للمخاطرة؟ هل تتفق مع توصية الأداة؟). ثم اذكر علامات التضليل إن وجدت (وعود بأرباح مضمونة، استعجال، غياب الوقف، ترويج لعملة صغيرة) وأعطِ حكماً: متسقة مع البيانات / ضعيفة / خطرة. إن لم تكن التوصية شراءً فورياً لعملة (سبوت) فاذكر أنها خارج نطاق هذا التطبيق. لا تفترض أن القناة موثوقة، فلا سجل لأدائها لدينا.\n\nنص التوصية:\n"""${t.slice(0,3000)}"""\n\nبيانات السوق للعملة المحددة في التطبيق (${S.sym}):\n${ctxText(S.sym)}\nالأسعار المتاحة للمقارنة لبقية العملات: ${Object.keys(S.data).map(k=>k+' '+fp(lastPx(k))).join(' | ')}\n\n${STYLE_RULES}`,b,{modelTier:'complex'})};
 }
 
 /* ============ تعليمات التنفيذ بالأرقام ============ */
