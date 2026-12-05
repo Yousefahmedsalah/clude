@@ -137,7 +137,6 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
     <div class="seg" id="tfseg" role="group" aria-label="الإطار الزمني"></div>
     <span id="demoBadge" class="badge"></span>
     <select id="srcSel" aria-label="مصدر الأسعار"><option value="auto">المصدر: تلقائي (Binance ثم Bybit)</option><option value="binance">المصدر: Binance</option><option value="bybit">المصدر: Bybit</option></select>
-    <button class="btn sm" id="refreshBtn" type="button">تحديث الأسعار</button>
   </div>
 </div></header>
 <nav class="tabs" id="nav" aria-label="الصفحات"><div class="wrap">
@@ -594,8 +593,8 @@ function drawChart(cv,W,H,dpr,hov){
   const idx=hov!==false&&CH.hover>=s0&&CH.hover<end?CH.hover:-1,li=idx>=0?idx:end-1,x=A.C[li];
   if(idx>=0){const cx=Math.round(X(idx))+.5;g.setLineDash([3,3]);g.strokeStyle='rgba(227,234,246,.45)';g.lineWidth=1;g.beginPath();g.moveTo(cx,0);g.lineTo(cx,body);g.stroke();if(CH.my>=0&&CH.my<hMain){g.beginPath();g.moveTo(padL,CH.my+.5);g.lineTo(W-padR,CH.my+.5);g.stroke();const pv=mx-(CH.my-top)/(bot-top)*(mx-mn);g.setLineDash([]);g.fillStyle='#e3eaf6';g.fillRect(W-padR+1,CH.my-8,padR-2,16);g.fillStyle='#0a111d';g.textAlign='left';g.fillText(fp(pv),W-padR+4,CH.my+.5)}g.setLineDash([])}
   g.textAlign='left';g.fillStyle=COL.tx;g.font='11px "IBM Plex Mono",monospace';
-  const ch=(x.c/x.o-1)*100;g.fillText(`${S.sym} ${ivlEn(A.ms)}  ${fmtT(x.t,A.ms)}  O ${fp(x.o)}  H ${fp(x.h)}  L ${fp(x.l)}  C ${fp(x.c)}  ${fpc(ch)}  V ${money(x.v)}`,padL+6,15);
-  if(sh.ema){g.fillStyle=COL.acc;g.fillText('EMA20 '+fp(A.e20[li]),padL+6,30);g.fillStyle=COL.blue;g.fillText('EMA50 '+fp(A.e50[li]),padL+120,30);if(adv&&!isNaN(A.e200[li])){g.fillStyle=COL.violet;g.fillText('EMA200 '+fp(A.e200[li]),padL+240,30)}}
+  const ch=(x.c/x.o-1)*100;g.fillText(W<640?`${S.sym} ${ivlEn(A.ms)}  C ${fp(x.c)}  ${fpc(ch)}`:`${S.sym} ${ivlEn(A.ms)}  ${fmtT(x.t,A.ms)}  O ${fp(x.o)}  H ${fp(x.h)}  L ${fp(x.l)}  C ${fp(x.c)}  ${fpc(ch)}  V ${money(x.v)}`,padL+6,15);
+  if(sh.ema&&W>=640){g.fillStyle=COL.acc;g.fillText('EMA20 '+fp(A.e20[li]),padL+6,30);g.fillStyle=COL.blue;g.fillText('EMA50 '+fp(A.e50[li]),padL+120,30);if(adv&&!isNaN(A.e200[li])){g.fillStyle=COL.violet;g.fillText('EMA200 '+fp(A.e200[li]),padL+240,30)}}
 }
 function redraw(){const w=$('chartwrap'),cv=$('chart');if(!w||!cv||S.page!=='candles')return;drawChart(cv,w.clientWidth,w.clientHeight,Math.min(2,devicePixelRatio||1))}
 function setupChartEvents(){
@@ -646,6 +645,7 @@ const KIND={out:'سحب من منصة',in:'إيداع في منصة',buy:'شرا
 /* ============ عرض: الصفحة الأولى ============ */
 function sigClass(R){return R.score>=15?'up':R.score<=-15?'dn':'ac'}
 function renderHeader(){
+  $('srcSel').style.display=S.adv?'':'none';
   const sel=$('sym');sel.replaceChildren(...Object.keys(S.data).map(k=>h('option',{value:k,selected:k===S.sym},k+' · '+S.data[k].name)));
   const o=tfOptions(S.sym);if(!o.some(x=>x.f===S.f))S.f=(o.find(x=>x.f===4)||o[0]).f;
   $('tfseg').replaceChildren(...o.map(x=>h('button',{type:'button','aria-pressed':String(x.f===S.f),onclick:()=>{S.f=x.f;CH.off=0;renderAll()}},x.label)));
@@ -994,6 +994,10 @@ function wsFail(name){
   const order=srcOrder();let next=name,delay=Math.min(30000,1000*Math.pow(2,LV.tries));
   if(LV.tries>=3&&order.length>1){next=order[(order.indexOf(name)+1)%order.length];LV.tries=1;delay=1500}
   setTimeout(()=>connectWS(next),delay)}
+function resumeLive(){if(document.visibilityState==='hidden')return;
+  if(!LV.open||Date.now()-LV.last>15000){LV.gaveUp=false;LV.tries=0;if(LV.ws){const w=LV.ws;LV.ws=null;LV.open=false;try{w.close()}catch(x){}}LV.wasDown=false;connectWS(srcOrder()[0])}
+  refreshLive(false,300)}
+document.addEventListener('visibilitychange',resumeLive);window.addEventListener('pageshow',resumeLive);window.addEventListener('online',resumeLive);
 setInterval(()=>{if(LV.open&&LV.ws&&Date.now()-LV.last>25000){try{LV.ws.close()}catch(e){}}},10000);
 function updTicker(){const A=getA(S.sym,S.f);if(!A)return;const i=A.n-1,c=A.C[i],back=A.C[Math.max(0,i-Math.max(1,Math.round(864e5/A.ms)))],chg=(c.c/back.c-1)*100,el=$('tkPrice'),prev=LV.px[S.sym];
   el.textContent=fp(c.c);const t=$('tkChg');t.textContent=fpc(chg)+' (24س)';t.className='mono '+(chg>=0?'up':'dn');
@@ -1035,7 +1039,7 @@ async function verifyWhales(){
     h('p',{style:'margin:10px 0 0'},h('b',null,'القراءة: '),(bb>bs*1.3?'الصفقات الكبيرة المنفذة تميل للشراء. ':bs>bb*1.3?'الصفقات الكبيرة المنفذة تميل للبيع. ':'الصفقات الكبيرة متوازنة. ')+(imb>.2?'دفتر الأوامر يميل لجانب الشراء.':imb<-.2?'دفتر الأوامر يميل لجانب البيع.':'دفتر الأوامر متوازن.')),
     h('p',{class:'muted small'},'جدران الأوامر قد تُسحب فجأة، والصفقات الكبيرة قد تكون من مؤسسة واحدة تقسم أمرها. استخدمها كدليل إضافي لا كدليل حاسم.'))}
 function setupLive(){
-  $('srcSel').value=srcPref();$('srcSel').onchange=e=>{LS.set('mr.srcpref',e.target.value);LIVE_OK=null;LV.gaveUp=false;LV.tries=0;if(LV.ws){const w=LV.ws;LV.ws=null;LV.open=false;try{w.close()}catch(x){}}connectWS(srcOrder()[0]);refreshLive(true)};$('refreshBtn').onclick=()=>refreshLive(true);$('whVerify').onclick=verifyWhales;
+  $('srcSel').value=srcPref();$('srcSel').onchange=e=>{LS.set('mr.srcpref',e.target.value);LIVE_OK=null;LV.gaveUp=false;LV.tries=0;if(LV.ws){const w=LV.ws;LV.ws=null;LV.open=false;try{w.close()}catch(x){}}connectWS(srcOrder()[0]);refreshLive(true)};$('whVerify').onclick=verifyWhales;
   $('tgGo').onclick=()=>{const t=$('tgText').value.trim(),b=$('tgOut');if(t.length<8){b.textContent='الصق نص التوصية أولاً.';return}
     aiText(`حلل توصية التداول التالية التي وصلت عبر تيليجرام وقيّم مصداقيتها وجودتها اعتماداً على بيانات السوق الموجودة. استخرج: العملة والاتجاه والدخول والوقف والأهداف. ثم قارنها بالسعر الحالي وATR والدعم والمقاومة (هل الدخول قريب من السعر؟ هل الوقف ضيق أو واسع نسبة للتذبذب؟ ما نسبة العائد للمخاطرة؟ هل تتفق مع توصية الأداة؟). ثم اذكر علامات التضليل إن وجدت (وعود بأرباح مضمونة، استعجال، رافعة عالية، غياب الوقف، ترويج لعملة صغيرة) وأعطِ حكماً: متسقة مع البيانات / ضعيفة / خطرة. لا تفترض أن القناة موثوقة، فلا سجل لأدائها لدينا.\n\nنص التوصية:\n"""${t.slice(0,3000)}"""\n\nبيانات السوق للعملة المحددة في التطبيق (${S.sym}):\n${ctxText(S.sym)}\nالأسعار المتاحة للمقارنة لبقية العملات: ${Object.keys(S.data).map(k=>k+' '+fp(lastPx(k))).join(' | ')}\n\n${STYLE_RULES}`,b,{modelTier:'complex'})};
 }
