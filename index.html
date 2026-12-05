@@ -143,7 +143,7 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
     <label class="f" style="flex-direction:row;align-items:center;gap:8px">العملة <select id="sym" aria-label="العملة"></select></label>
     <div class="seg" id="tfseg" role="group" aria-label="الإطار الزمني"></div>
     <span id="demoBadge" class="badge"></span>
-    <span id="autoStamp" class="muted small"></span>
+    <span id="autoStamp" class="muted small"></span> <span id="pxStamp" class="small"></span>
     <select id="srcSel" aria-label="مصدر الأسعار"><option value="auto">المصدر: تلقائي (Binance ثم Bybit)</option><option value="binance">المصدر: Binance</option><option value="bybit">المصدر: Bybit</option></select>
   </div>
 </div></header>
@@ -348,6 +348,7 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
 
 <!-- ===== البيانات ===== -->
 <section class="page" id="p-data">
+  <div class="card" id="pxCard" style="margin-bottom:16px"></div>
   <div class="card"><h2>مصدر البيانات</h2>
     <div class="note" style="margin-top:10px">الأسعار هنا <b>حقيقية من Binance</b> (شموع الساعة، آخر 2000 شمعة) كلقطة بتاريخ ظاهر في أعلى الصفحة. داخل صفحة Claude لا يمكن للصفحة الاتصال بـ Binance مباشرة، أما النسخة المحلية (ملف HTML تفتحه على جهازك) فتسحب الأسعار مباشرة وتحدّثها كل دقيقة. يمكنك أيضاً استيراد ملف شموع من أي منصة بالأسفل.</div>
     <div class="list" id="dsList" style="margin-top:10px"></div>
@@ -859,6 +860,7 @@ function setupAdvice(){
 
 /* ============ عرض: البيانات ============ */
 function renderData(){
+  renderPXCard();
   $('dsList').replaceChildren(...Object.keys(S.data).map(k=>{const d=S.data[k],a=d.base[0].t,b=d.base[d.base.length-1].t;return h('div',{class:'item'},h('div',null,h('b',null,k),' ',h('span',{class:'muted small'},d.name),h('div',{class:'muted small'},d.base.length+' شمعة '+ivl(d.baseMs)+' · من '+fmtD(a)+' إلى '+fmtD(b))),h('div',{class:'row'},h('span',{class:'pill '+(d.src==='demo'?'n':'u')},srcLabel(d)),d.src!=='custom'?null:h('button',{class:'btn sm',onclick:async()=>{const cu=LS.get('mr.custom',{});delete cu[k];LS.set('mr.custom',cu);delete S.data[k];await loadAll();if(!S.data[S.sym])S.sym='BTC';renderAll()}},'حذف')))}))}
 function setupData(){
   $('csvFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('csvText').value=await f.text();if(!$('csvSym').value){const m=f.name.match(/^[A-Za-z]{2,6}/);if(m)$('csvSym').value=m[0].toUpperCase()}};
@@ -1424,6 +1426,7 @@ function buildRecs(){
   const buys=[],hOnly=halOnly(),okH=o=>!hOnly||halOf(o.sym)==='sc';
   for(const o of cands){const {K,R,c,atr}=o;if(!o.row&&!okH(o))continue;
     const bearDiv=K.div&&K.div.t==='bear',supBroken=K.tl.sup&&c<K.tl.sup.at;
+    const pc=pxCheck(o.sym);o.px=pc;if(pc.status==='bad')continue;
     const okSig=o.conv>=28&&K.cs>=10&&R.plan&&R.plan.dir>0&&K.rsi<74&&K.conf>=0&&R.agree>=.5&&K.bos>=0&&((!bearDiv&&!supBroken)||o.conv>=45);
     if(!okSig)continue;
     if(o.row&&o.row.w>=25)continue;
@@ -1470,6 +1473,14 @@ function recRisks(o){
 function recNews(sym){const ev=recEvents(sym);return ev.length?ev.map(e=>h('div',{class:'small',dir:'ltr',style:'text-align:right;margin-top:4px'},h('span',{class:+e.dir>0?'up':'dn'},(+e.dir>0?'▲ ':'▼ ')),e.title)):[]}
 function recList(arr,cls){return h('ul',{style:'margin:6px 0 0;padding-inline-start:20px'},...arr.map(t=>h('li',{class:'small '+(cls||''),style:'margin:3px 0'},t)))}
 function recKV(rows){return h('dl',{class:'kv',style:'margin:10px 0 0'},...rows.flatMap(([a,b,k])=>[h('dt',null,a),h('dd',null,h('span',{class:'mono '+(k||'')},b))]))}
+function recCtx(b){
+  const pc=b.px||pxCheck(b.sym),g=PX.cg[b.sym],rg=stdRange(b.sym,7),mm=pxMismatch(b.sym),st=PX.sent[b.sym],L=[];
+  if(pc.n>0)L.push(h('div',{class:'small'},'تحقق السعر: ',h('b',{class:pc.status==='ok'?'up':pc.status==='warn'?'ac':'dn'},pc.status==='ok'?'مطابق':'فرق بسيط'),' عبر '+pc.devs.map(x=>x.n+' ('+(x.d>0?'+':'')+x.d.toFixed(2)+'%)').join('، ')+'.'));
+  else L.push(h('div',{class:'small muted'},'لا مصادر مقارنة متاحة الآن لهذه العملة، فتحقق من السعر في منصتك قبل التنفيذ.'));
+  if(g)L.push(h('div',{class:'small'},'استطلاع CoinGecko: المرتبة #'+g.rank+'، تغير 7 أيام ',h('b',{class:g.d7>=0?'up':'dn'},(g.d7>=0?'+':'')+(g.d7||0).toFixed(1)+'%'),'، تغير 30 يوماً ',h('b',{class:g.d30>=0?'up':'dn'},(g.d30>=0?'+':'')+(g.d30||0).toFixed(1)+'%'),'، بعد ',(Math.abs(g.ath||0)).toFixed(0)+'% عن أعلى سعر تاريخي.'+(st&&st.v!=null?' تصويت مجتمع CoinGecko: '+st.v.toFixed(0)+'% متفائل (إشارة ضعيفة، لا تدخل في الحساب).':'')));
+  if(mm&&mm.diff>4)L.push(h('div',{class:'small dn'},'تنبيه: عائد أسبوع في بياناتنا ('+mm.own.toFixed(1)+'%) يختلف عن CoinGecko ('+mm.cg.toFixed(1)+'%) بأكثر من 4 نقاط. راجع الشارت في منصتك.'));
+  if(rg)L.push(h('div',{class:'small'},'النطاق الإحصائي المتوقع خلال 7 أيام (من تذبذب العملة الفعلي): ',h('b',{class:'mono'},'$'+fp(rg.lo1)+' إلى $'+fp(rg.hi1)),' بنسبة 68%، و',h('b',{class:'mono'},'$'+fp(rg.lo2)+' إلى $'+fp(rg.hi2)),' بنسبة 95%. هذا قياس للتذبذب وليس توقعاً لاتجاه.'));
+  return L}
 function buyCard(b,rank,B){
   const {sym,c,atr,K}=b,amt=b.amt>0?b.amt:Math.min(B.capital*.1,B.capital),units=amt/c,now=amt*.5,dip=(K.R.sup&&K.R.sup.p<c&&c-K.R.sup.p<3*atr)?K.R.sup.p:c-atr;
   const pct=x=>((x/c-1)*100).toFixed(1)+'%';
@@ -1485,6 +1496,7 @@ function buyCard(b,rank,B){
       recKV([['الهدف 1 (بع 40%)','$'+fp(b.t1)+'  (+'+pct(b.t1)+')  ربح '+gain(b.t1),'up'],['الهدف 2 (بع 30%)','$'+fp(b.t2)+'  (+'+pct(b.t2)+')  ربح '+gain(b.t2),'up'],['الهدف 3 (الباقي)','$'+fp(b.t3)+'  (+'+pct(b.t3)+')  ربح '+gain(b.t3),'up']])),
     h('p',{class:'muted small',style:'margin:8px 0 0'},'إدارة الصفقة: عند وصول الهدف 1 انقل الوقف إلى سعر الدخول لتصير الصفقة بلا خسارة. '+(K.R.res?'أقرب مقاومة '+fp(K.R.res.p)+(K.R.res.p<b.t1?' قبل الهدف 1، فتوقع تردداً عندها.':'.'):'')),
     h('h4',null,'لماذا هذه الفرصة؟'),recList(recWhy(b),'up'),
+    h('h4',null,'تحقق وسياق من مصادر إضافية'),...recCtx(b),
     ...(recNews(sym).length?[h('h4',null,'أخبار مؤثرة'),...recNews(sym)]:[]),
     h('h4',null,'ما الذي قد يفسدها؟'),recList(recRisks(b).length?recRisks(b):['لا مخاطر بارزة الآن، لكن التزم بالوقف دائماً.'],'dn'),
     recBar(b),
@@ -1542,12 +1554,58 @@ function renderRecs(){
     kids.push(h('div',{class:'card'},h('div',{class:'list'},...B.avoid.map(o=>h('div',{class:'item'},h('div',null,h('b',null,o.sym),' ',h('span',{class:'muted small'},o.d.name+' · قوة '+o.conv),h('div',{class:'small muted',style:'margin-top:3px'},(o.K.ls.find(x=>x.k==='d')||{t:''}).t)),h('span',{class:'pill d'},o.K.label))))))}
   kids.push(h('p',{class:'muted small'},'تحليل آلي تعليمي مبني على بيانات الماضي والأخبار المصنفة آلياً، وليس نصيحة مالية ولا ضماناً لربح. الأسعار تتحرك بسرعة، فتحقق من السعر قبل التنفيذ والتزم بالوقف دائماً. البرنامج لا ينفذ صفقات.'));
   box.replaceChildren(...kids);
+  for(const b of B.buys)pxSent(b.sym).then(did=>{if(did&&S.page==='recs')renderRecs()});
   recAlerts(B)}
 function recAlerts(B){
   const cur=new Set(B.buys.filter(b=>b.conv>=45&&b.conf!=='منخفضة').map(b=>b.sym));
   if(RC.prev&&!RC.first){for(const s of cur)if(!RC.prev.has(s)){const b=B.buys.find(x=>x.sym===s);toast('فرصة شراء جديدة: '+s+' بقيمة $'+fn(b.amt||0,0)+' · وقف $'+fp(b.stop)+' · هدف $'+fp(b.t1),'u')}}
   RC.prev=cur;RC.first=false}
 function recScan(){try{recAlerts(buildRecs())}catch(e){}}
+
+/* ============ مصادر أسعار إضافية للتحقق ============ */
+const CGID={BTC:'bitcoin',ETH:'ethereum',SOL:'solana',BNB:'binancecoin',XRP:'ripple',DOGE:'dogecoin',NEAR:'near',ADA:'cardano',AVAX:'avalanche-2',LINK:'chainlink',DOT:'polkadot',LTC:'litecoin',TRX:'tron',SUI:'sui',TON:'the-open-network',APT:'aptos',XLM:'stellar',ATOM:'cosmos',BCH:'bitcoin-cash',UNI:'uniswap'};
+const PX={cb:{},okx:{},cg:{},sent:{},at:{cb:0,okx:0,cg:0},ok:{cb:null,okx:null,cg:null},busy:false};
+async function pxJ(u){const ac=new AbortController(),to=setTimeout(()=>ac.abort(),12000);try{const r=await fetch(u,{cache:'no-store',signal:ac.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}finally{clearTimeout(to)}}
+async function pxCoinbase(){try{const j=await pxJ('https://api.coinbase.com/v2/exchange-rates?currency=USD'),r=j.data.rates,o={};for(const s of Object.keys(S.data)){const v=+r[s];if(v>0)o[s]=1/v}PX.cb=o;PX.at.cb=Date.now();PX.ok.cb=true}catch(e){PX.ok.cb=false}}
+async function pxOKX(){const syms=[...new Set([S.sym,...S.pf.holds.map(x=>x.sym)])].filter(s=>S.data[s]);
+  try{const res=await Promise.allSettled(syms.map(s=>pxJ('https://www.okx.com/api/v5/market/ticker?instId='+s+'-USDT')));let any=false;res.forEach((r,i)=>{if(r.status==='fulfilled'&&r.value.data&&r.value.data[0]){PX.okx[syms[i]]=+r.value.data[0].last;any=true}});PX.at.okx=Date.now();PX.ok.okx=any}catch(e){PX.ok.okx=false}}
+async function pxGecko(){try{const ids=Object.keys(S.data).map(s=>CGID[s]).filter(Boolean);const j=await pxJ('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&per_page=100&price_change_percentage=24h,7d,30d&ids='+ids.join(','));const by={};for(const x of j)by[x.id]=x;const o={};for(const s of Object.keys(CGID)){const x=by[CGID[s]];if(x)o[s]={px:x.current_price,d1:x.price_change_percentage_24h_in_currency,d7:x.price_change_percentage_7d_in_currency,d30:x.price_change_percentage_30d_in_currency,rank:x.market_cap_rank,mcap:x.market_cap,vol:x.total_volume,ath:x.ath_change_percentage}}PX.cg=o;PX.at.cg=Date.now();PX.ok.cg=true}catch(e){PX.ok.cg=false}}
+async function pxSent(sym){const c=PX.sent[sym];if(c&&Date.now()-c.t<30*60*1000)return false;if(!CGID[sym])return false;PX.sent[sym]={t:Date.now(),v:c?c.v:null};
+  try{const j=await pxJ('https://api.coingecko.com/api/v3/coins/'+CGID[sym]+'?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false');PX.sent[sym]={t:Date.now(),v:typeof j.sentiment_votes_up_percentage==='number'?j.sentiment_votes_up_percentage:null};return true}catch(e){return false}}
+function pxCheck(sym){
+  const bin=lastPx(sym),refs=[];
+  if(PX.cb[sym])refs.push(['Coinbase',PX.cb[sym]]);if(PX.okx[sym])refs.push(['OKX',PX.okx[sym]]);if(PX.cg[sym]&&PX.cg[sym].px)refs.push(['CoinGecko',PX.cg[sym].px]);
+  const vals=[bin,...refs.map(r=>r[1])].filter(isFinite).sort((a,b)=>a-b),med=vals.length?vals[Math.floor(vals.length/2)]:NaN;
+  const devs=refs.map(r=>({n:r[0],p:r[1],d:(r[1]/bin-1)*100}));
+  const mx=devs.length?Math.max(...devs.map(x=>Math.abs(x.d))):NaN;
+  const status=!devs.length?'none':mx<=.6?'ok':mx<=1.5?'warn':'bad';
+  return {bin,devs,mx,med,status,n:refs.length}}
+function pxSummary(){
+  const syms=[...new Set([S.sym,...S.pf.holds.map(x=>x.sym)])].filter(s=>S.data[s]&&S.data[s].src==='live'||S.data[s]&&S.data[s].src==='snapshot');
+  const C=syms.map(pxCheck).filter(x=>x.n>0);if(!C.length)return null;
+  const bad=C.filter(x=>x.status==='bad').length,warn=C.filter(x=>x.status==='warn').length;
+  return {n:C.length,bad,warn,srcs:Math.max(...C.map(x=>x.n))}}
+function stdRange(sym,days){const b=S.data[sym].base,n=b.length,k=Math.min(n-1,720);if(k<100)return null;const r=[];for(let i=n-k;i<n;i++)r.push(Math.log(b[i].c/b[i-1].c));const m=r.reduce((a,x)=>a+x,0)/r.length,sd=Math.sqrt(r.reduce((a,x)=>a+(x-m)**2,0)/r.length),hrs=days*24*(36e5/S.data[sym].baseMs),s=sd*Math.sqrt(hrs),c=b[n-1].c;return {sd:s,lo1:c*Math.exp(-s),hi1:c*Math.exp(s),lo2:c*Math.exp(-2*s),hi2:c*Math.exp(2*s),c}}
+function pxMismatch(sym){const g=PX.cg[sym];if(!g||g.d7==null)return null;const own=retOver(sym,168);if(!isFinite(own))return null;const diff=Math.abs(own*100-g.d7);return {own:own*100,cg:g.d7,diff}}
+async function refreshPX(all){if(PX.busy)return;PX.busy=true;const now=Date.now();
+  try{const jobs=[];if(all||now-PX.at.cb>55e3)jobs.push(pxCoinbase());if(all||now-PX.at.okx>55e3)jobs.push(pxOKX());if(all||now-PX.at.cg>170e3)jobs.push(pxGecko());await Promise.all(jobs)}catch(e){}
+  PX.busy=false;renderPXStamp();if(S.page==='data')renderPXCard()}
+function renderPXStamp(){const el=$('pxStamp');if(!el)return;const s=pxSummary();
+  if(!s){el.textContent=(PX.ok.cb===false&&PX.ok.okx===false&&PX.ok.cg===false)?'التحقق بمصادر أخرى غير متاح هنا':'';el.className='muted small';return}
+  el.className='small '+(s.bad?'dn':s.warn?'ac':'up');el.textContent=s.bad?'تحذير: فرق سعر كبير بين المصادر':s.warn?'فرق سعر بسيط بين المصادر':'الأسعار مطابقة لـ '+s.srcs+' مصادر أخرى'}
+function renderPXCard(){
+  const box=$('pxCard');if(!box)return;
+  const srcs=[['Binance','المصدر الرئيسي للشموع والأسعار اللحظية (WebSocket)'],['Bybit','بديل تلقائي إذا تعذر Binance'],['Coinbase',PX.ok.cb===null?'لم يُجلب بعد':PX.ok.cb?'سعر متوسط لكل العملات، للمقارنة':'تعذر الجلب'],['OKX',PX.ok.okx===null?'لم يُجلب بعد':PX.ok.okx?'سعر آخر صفقة لعملاتك والعملة المعروضة':'تعذر الجلب'],['CoinGecko',PX.ok.cg===null?'لم يُجلب بعد':PX.ok.cg?'متوسط أسعار عدة بورصات + تغير 7 و30 يوماً للمطابقة':'تعذر الجلب']];
+  const rows=Object.keys(S.data).filter(k=>S.data[k].src==='live'||S.data[k].src==='snapshot').map(k=>{const c=pxCheck(k),g=PX.cg[k];return {k,c,g}}).filter(x=>x.c.n>0);
+  const tb=h('table',{style:'width:100%;font-size:13px'},h('thead',null,h('tr',null,...['العملة','Binance','Coinbase','OKX','CoinGecko','أقصى فرق','الحكم'].map(t=>h('th',{style:'text-align:start'},t)))),
+    h('tbody',null,...rows.map(({k,c})=>{const g=n=>{const d=c.devs.find(x=>x.n===n);return d?h('span',{class:'mono'},fp(d.p)+' ('+(d.d>0?'+':'')+d.d.toFixed(2)+'%)'):'—'};
+      return h('tr',null,h('td',null,h('b',null,k)),h('td',null,h('span',{class:'mono'},fp(c.bin))),h('td',null,g('Coinbase')),h('td',null,g('OKX')),h('td',null,g('CoinGecko')),h('td',null,h('span',{class:'mono'},c.mx.toFixed(2)+'%')),h('td',null,h('span',{class:'pill '+(c.status==='ok'?'u':c.status==='warn'?'ac':'d')},c.status==='ok'?'مطابق':c.status==='warn'?'فرق بسيط':'راجع السعر')))})));
+  box.replaceChildren(h('h2',null,'التحقق من الأسعار عبر مصادر مستقلة'),
+    h('p',{class:'muted small',style:'margin:6px 0 10px'},'يقارن التطبيق سعر Binance الذي يبني عليه الشموع والتوصيات بأسعار Coinbase وOKX وCoinGecko كل دقيقة تقريباً. إذا زاد الفرق عن 1.5% لعملة ما، يتوقف التطبيق عن اقتراح شرائها حتى يعود السعر للتطابق. الفروق الصغيرة (أقل من 0.6%) طبيعية لاختلاف الأسواق والعملة المقابلة (USD مقابل USDT).'),
+    h('div',{class:'list'},...srcs.map(([n,t])=>h('div',{class:'item'},h('b',null,n),h('span',{class:'muted small'},t)))),
+    rows.length?h('div',{style:'overflow-x:auto;margin-top:10px'},tb):h('p',{class:'muted small',style:'margin-top:10px'},'لا بيانات مقارنة بعد. يعمل التحقق على موقع github.io، ولا يعمل داخل Claude لأن الاتصال الخارجي محجوب هناك.'),
+    h('p',{class:'muted small',style:'margin:10px 0 0'},'عن التوقعات: لم أضف مواقع توقعات أسعار أو «توصيات محللين» لأنها غير موثوقة (تتضارب بشدة ولا تثبت دقتها). بدلاً منها يحسب التطبيق نطاقاً إحصائياً لحركة 7 أيام من تذبذب العملة الفعلي، ويقارن عائد العملة لأسبوع مع CoinGecko كفحص إضافي لصحة البيانات.'))}
+function setupPX(){setTimeout(()=>refreshPX(true),4000);setInterval(()=>{if(document.visibilityState==='visible')refreshPX(false)},60*1000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshPX(false)})}
 
 /* ============ التوجيه والتشغيل ============ */
 function fillAssets(){$('nAsset').replaceChildren(h('option',{value:'ALL'},'كل العملات'),...Object.keys(S.data).map(k=>h('option',{value:k},k)))}
@@ -1579,6 +1637,7 @@ window.addEventListener('hashchange',route);
 route();
 setupLive();
 setupNewsAuto();
+setupPX();
 (async()=>{if(await loadSnapshot()){CACHE.clear();if(!S.data[S.sym])S.sym='BTC';renderAll()}await refreshLive(false);connectWS(srcOrder()[0])})();
 </script>
 </body>
