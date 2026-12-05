@@ -1102,6 +1102,17 @@ function route(){
 loadData();
 $('sym').addEventListener('change',e=>{S.sym=e.target.value;CH.off=0;renderAll()});
 setupChartEvents();setupNews();setupImage();setupAdvice();setupData();setupWhales();setupPortfolio();
+/* ===== حفظ آخر اختياراتك ===== */
+const PF_IDS=['rCap','rRisk','rEntry','rStop','rFx'];
+function loadPrefs(){const P=LS.get('mr.prefs',null);if(!P)return;
+  if(P.sym&&S.data[P.sym])S.sym=P.sym;if(P.f)S.f=P.f;if(P.n)CH.n=clamp(+P.n||110,25,700);
+  if(P.show)for(const k in CH.show)if(typeof P.show[k]==='boolean')CH.show[k]=P.show[k];
+  if(P.rc)for(const id of PF_IDS)if(P.rc[id]!=null&&$(id))$(id).value=P.rc[id];
+  if(P.page&&!location.hash)location.hash=P.page}
+let PREFS_LAST='';
+function savePrefs(){try{const rc={};for(const id of PF_IDS)rc[id]=$(id).value;const j=JSON.stringify({sym:S.sym,f:S.f,n:CH.n,show:CH.show,page:S.page,rc});if(j!==PREFS_LAST){PREFS_LAST=j;localStorage.setItem('mr.prefs',j)}}catch(e){}}
+setInterval(savePrefs,1500);document.addEventListener('visibilitychange',savePrefs);window.addEventListener('pagehide',savePrefs);
+loadPrefs();
 window.addEventListener('hashchange',route);
 route();
 setupLive();
