@@ -43,8 +43,11 @@ textarea{width:100%;resize:vertical}
 .seg button[aria-pressed="true"]{background:var(--acc);color:#1a1300;font-weight:600}
 .badge{font-size:12px;padding:3px 10px;border-radius:20px;border:1px solid var(--acc);color:var(--acc)}
 .badge.real{border-color:var(--up);color:var(--up)}
-.chlog{display:flex;flex-direction:column;gap:8px;max-height:380px;overflow:auto}
-.msg{padding:8px 12px;border-radius:8px;border:1px solid var(--line);max-width:92%}
+.chlog{display:flex;flex-direction:column;gap:8px;max-height:min(46vh,380px);overflow:auto}
+.chfab{position:fixed;bottom:14px;inset-inline-start:14px;z-index:40;background:var(--acc);color:#1a1300;border:0;border-radius:24px;padding:11px 18px;font-weight:700;cursor:pointer;box-shadow:0 4px 16px #0008}
+.chdock{position:fixed;bottom:14px;inset-inline-start:14px;z-index:41;width:min(420px,calc(100vw - 28px));background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:0 8px 28px #000a}
+.chdock[hidden]{display:none}
+.msg{overflow-wrap:anywhere;min-width:0;padding:8px 12px;border-radius:8px;border:1px solid var(--line);max-width:92%}
 .msg.user{background:var(--panel2);align-self:flex-start}
 .msg.ai{background:var(--bg);align-self:flex-end}
 .msg.ai p{margin:4px 0}.msg.ai ul{margin:4px 0;padding-inline-start:20px}.msg.ai h4{margin:8px 0 2px}
@@ -292,18 +295,12 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
       <button class="btn pri" type="submit">أضف للمحفظة</button>
     </form>
   </div>
-  <div class="card" id="chatCard"><h2>مساعد Claude Sonnet للمحفظة</h2>
-    <p class="muted small" style="margin:4px 0 8px">اكتب له بكلامك وهو يعدّل محفظتك هنا. أمثلة: «أضف 300 دولار نير بسعر 3.1»، «غيّر رصيدي النقدي إلى 1200»، «بعت نصف البيتكوين»، «احذف XRP»، «ماذا أفعل بمحفظتي؟». يعدّل سجلك داخل التطبيق فقط ولا ينفذ أي صفقة في بورصة.</p>
-    <div id="chLog" class="chlog"></div>
-    <div class="row" style="margin-top:8px"><input id="chIn" type="text" placeholder="اكتب طلبك للمساعد" style="flex:1;min-width:180px"><button class="btn pri ai-btn" id="chSend" type="button">إرسال</button><button class="btn" id="chUndo" type="button" disabled>تراجع عن آخر تعديل</button></div>
-    <p class="muted small" id="chNote" style="margin:8px 0 0"></p>
-    <details style="margin-top:10px"><summary style="cursor:pointer;color:var(--mut)">نقل المحفظة بين النسخ (نسخ ولصق)</summary>
+  <div class="card"><details><summary style="cursor:pointer;color:var(--mut)">نقل المحفظة بين النسخ (نسخ ولصق)</summary>
       <p class="muted small" style="margin:8px 0">محفظتك تُحفظ داخل كل نسخة على حدة (الرابط داخل Claude وموقع github.io). انسخ بياناتها من نسخة والصقها في الأخرى.</p>
       <div class="row"><button class="btn" id="pfExport" type="button">انسخ بيانات محفظتي</button></div>
       <textarea id="pfImpText" rows="3" style="margin-top:8px" placeholder="الصق بيانات المحفظة هنا"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn" id="pfImport" type="button">استورد</button><span class="small" id="pfImpMsg"></span></div>
-    </details>
-  </div>
+  </details></div>
   <div class="tiles" id="pfSummary"></div>
   <div id="pfHold" style="display:flex;flex-direction:column;gap:16px"></div>
   <div class="two">
@@ -362,6 +359,13 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
 <footer>أداة تعليمية للتحليل فقط ولا تنفذ صفقات. النتائج احتمالات وليست نصيحة مالية، وقد تخسر كل رأس المال.</footer>
 </div></main>
 
+<button id="chFab" class="chfab" type="button" aria-label="فتح مساعد Claude">✦ اسأل Claude</button>
+<aside id="chDock" class="chdock" hidden aria-label="مساعد Claude"><div class="row" style="justify-content:space-between"><h2 style="margin:0;font-size:16px">مساعد Claude Sonnet</h2><button class="btn sm" id="chClose" type="button" aria-label="إغلاق">✕</button></div>
+  <p class="muted small" style="margin:6px 0">يتحكم بكل التطبيق: يفتح الصفحات، يغيّر العملة والإطار والمؤشرات، يعدّل محفظتك، يسجّل الأخبار وحركات الحيتان، ويحلل السوق. مثال: «افتح NEAR على إطار ساعة وفعّل الوضع المتقدم»، «أضف 300 دولار نير»، «أي عملة أقوى الآن؟». لا ينفذ صفقات في بورصة.</p>
+  <div id="chLog" class="chlog"></div>
+  <div class="row" style="margin-top:8px"><input id="chIn" type="text" placeholder="اكتب طلبك" style="flex:1;min-width:0"><button class="btn pri ai-btn" id="chSend" type="button">إرسال</button></div>
+  <div class="row" style="margin-top:6px;justify-content:space-between"><button class="btn sm" id="chUndo" type="button" disabled>تراجع (المحفظة)</button><span class="muted small" id="chNote"></span></div>
+</aside>
 <script>
 "use strict";
 /* ============ أدوات عامة ============ */
@@ -638,7 +642,7 @@ function setupChartEvents(){
 /* ============ الذكاء الاصطناعي ============ */
 let SAMPLE=null,AIIMG=false;
 (async()=>{try{if(window.claude&&claude.use){SAMPLE=await claude.use('sample');if(SAMPLE){try{AIIMG=!!(await SAMPLE.limits()).images}catch(e){}}}}catch(e){}applyAI()})();
-function applyAI(){const ci=$('chIn');if(ci){ci.disabled=!SAMPLE;const n=$('chNote');if(n)n.textContent=SAMPLE?'النموذج: Claude Sonnet. كل تعديل يمكن التراجع عنه.':'المساعد يعمل داخل Claude فقط (الرابط على claude.ai). لا يعمل على موقع github.io لأنه يحتاج مفتاح API على خادم، ولا أضع مفتاحاً داخل صفحة عامة.'}document.querySelectorAll('.ai-btn').forEach(b=>{const need=b.id==='imgGo'?!IMG.blob:false;b.disabled=!SAMPLE||need||((b.id==='imgGo'||b.id==='imgCur')&&!AIIMG);b.title=SAMPLE?'':'يعمل التحليل بالذكاء الاصطناعي عند فتح الصفحة داخل Claude'});}
+function applyAI(){const ci=$('chIn');if(ci){ci.disabled=!SAMPLE;const n=$('chNote');if(n)n.textContent=SAMPLE?'':'المساعد يعمل داخل Claude فقط (رابط claude.ai). لا يعمل على github.io لأنه يحتاج مفتاح API على خادم.'}document.querySelectorAll('.ai-btn').forEach(b=>{const need=b.id==='imgGo'?!IMG.blob:false;b.disabled=!SAMPLE||need||((b.id==='imgGo'||b.id==='imgCur')&&!AIIMG);b.title=SAMPLE?'':'يعمل التحليل بالذكاء الاصطناعي عند فتح الصفحة داخل Claude'});}
 function inline(s){return s.split(/\*\*/).map((p,i)=>i%2?h('strong',null,p):p)}
 function renderMD(box,text){box.replaceChildren();let ul=null;for(const raw of text.split('\n')){const line=raw.trimEnd();if(!line.trim()){ul=null;continue}let m;
   if((m=line.match(/^#{1,4}\s+(.*)/))){ul=null;box.append(h('h4',null,inline(m[1])));continue}
@@ -1116,30 +1120,58 @@ function touched(msg){CHAT.touched=true;savePF();renderAll();chatMsg('act','✓ 
 function pfDump(){const P=pfAnalyze();return {cash_usd:r6(+S.pf.cash||0),total_usd:r6(P.total),data_source:srcLabel(S.data[S.sym]),holdings:P.rows.map(r=>({symbol:r.p.sym,quantity:r6(r.p.qty),avg_buy_price:r.p.avg,current_price:r.px,value_usd:Math.round(r.val*100)/100,pnl_pct:Math.round(r.pnl*10)/10,weight_pct:Math.round(r.w),tool_recommendation:r.act,stop_price:Math.round(r.stop*1e6)/1e6}))}}
 function mktDump(sym){const A=getA(sym,S.f),R=recommend(A),i=A.n-1,c=A.C[i],back=A.C[Math.max(0,i-Math.max(1,Math.round(864e5/A.ms)))];
   return {symbol:sym,interval:ivlEn(A.ms),price:c.c,change_24h_pct:Math.round((c.c/back.c-1)*1000)/10,rsi:Math.round(A.rs[i]),recommendation:R.label,score:Math.round(R.score),atr_pct:Math.round(R.atr/c.c*1000)/10,support:R.sup?R.sup.p:null,resistance:R.res?R.res.p:null,plan:R.plan?{entry:R.plan.entry,stop:R.plan.stop,t1:R.plan.t1,t2:R.plan.t2}:null,data_source:srcLabel(S.data[sym])}}
+const PAGES={candles:'الشموع والتوصيات',portfolio:'محفظتي',overview:'نظرة عامة',whales:'الحيتان',news:'الأخبار والقرارات',image:'تحليل الصور',advice:'النصائح والمخاطر',data:'البيانات'};
+function uiState(){const o=tfOptions(S.sym);return {page:S.page,symbol:S.sym,timeframe:(o.find(x=>x.f===S.f)||{}).label,available_timeframes:o.map(x=>x.label),advanced_mode:!!S.adv,candles_shown:CH.n,indicators:Object.assign({},CH.show),price_source_pref:srcPref(),supported_symbols:Object.keys(S.data)}}
+function evDump(){return S.events.slice(-30).map(e=>({id:e.id,date:e.date,type:e.type,direction:+e.dir,strength:e.str,asset:e.asset,title:e.title}))}
+function whDump(){return S.whales.slice(-30).map(e=>({id:e.id,date:e.date,kind:e.kind,usd:e.usd,asset:e.asset,note:e.note}))}
 function chatTools(){
   const O=(props,req)=>({type:'object',properties:props,required:req||[]});
   const sym={type:'string',description:'رمز العملة مثل BTC أو NEAR'};
-  return [
+  const T=[
+  {name:'get_app_state',description:'يرجع حالة التطبيق الحالية: الصفحة المفتوحة والعملة والإطار الزمني والوضع والمؤشرات المفعلة والرموز المدعومة',inputSchema:O({}),execute:async()=>uiState()},
+  {name:'navigate',description:'يفتح صفحة في التطبيق. القيم: '+Object.entries(PAGES).map(([k,v])=>k+'='+v).join('، '),inputSchema:O({page:{type:'string',enum:Object.keys(PAGES)}},['page']),execute:async({page})=>{if(!PAGES[page])throw new Error('صفحة غير معروفة');location.hash=page;touchedUI('فتح صفحة «'+PAGES[page]+'»');return {ok:true}}},
+  {name:'set_view',description:'يغيّر إعدادات العرض في صفحة الشموع. كل الحقول اختيارية: العملة، الإطار الزمني (مثل 15د أو 1س أو 4س أو 1ي)، الوضع المتقدم، عدد الشموع (25 إلى 700)، وتفعيل مؤشرات (ema, bb, sr, wh, pat, plan)',inputSchema:O({symbol:sym,timeframe:{type:'string'},advanced_mode:{type:'boolean'},candles:{type:'number'},indicators:{type:'object',description:'مثال {"ema":true,"bb":false}'}}),execute:async a=>{
+    const ch=[];if(a.symbol){S.sym=symOf(a.symbol);CH.off=0;ch.push('العملة '+S.sym)}
+    if(a.timeframe){const o=tfOptions(S.sym),t=String(a.timeframe).trim().toLowerCase().replace('h','س').replace('m','د').replace('d','ي').replace('w','أ'),m=o.find(x=>x.label.replace(/\s/g,'').toLowerCase()===t.replace(/\s/g,''))||o.find(x=>x.label.includes(t));if(!m)throw new Error('إطار غير متاح لهذه العملة. المتاح: '+o.map(x=>x.label).join(', '));S.f=m.f;CH.off=0;ch.push('الإطار '+m.label)}
+    if(typeof a.advanced_mode==='boolean'){S.adv=a.advanced_mode;LS.set('mr.adv',S.adv);if(S.adv){CH.show.wh=true;CH.show.pat=true}else{CH.show.wh=false;CH.show.pat=false}ch.push(S.adv?'الوضع المتقدم':'الوضع المبسط')}
+    if(a.candles!=null){CH.n=clamp(Math.round(num(a.candles,'candles',1)),25,700);ch.push('عدد الشموع '+CH.n)}
+    if(a.indicators&&typeof a.indicators==='object')for(const k in a.indicators)if(k in CH.show&&typeof a.indicators[k]==='boolean'){CH.show[k]=a.indicators[k];ch.push('المؤشر '+k+(a.indicators[k]?' مفعّل':' مغلق'))}
+    if(!ch.length)throw new Error('لم تُعطَ أي إعدادات');if(S.page!=='candles'&&a.navigate!==false)location.hash='candles';savePrefs();renderAll();touchedUI(ch.join('، '));return uiState()}},
+  {name:'scan_market',description:'يفحص كل العملات المدعومة ويرجع سعر وتوصية ونقاط (من -100 إلى 100) لكل عملة مرتبة من الأقوى للأضعف، لمعرفة أي عملة أقوى أو أضعف الآن',inputSchema:O({}),execute:async()=>Object.keys(S.data).map(k=>{try{const m=mktDump(k);return {symbol:k,price:m.price,change_24h_pct:m.change_24h_pct,rsi:m.rsi,recommendation:m.recommendation,score:m.score}}catch(e){return null}}).filter(Boolean).sort((a,b)=>b.score-a.score)},
   {name:'get_portfolio',description:'يرجع رصيد النقد وكل العملات في محفظة المستخدم بقيمها الحالية وربحها وتوصية الأداة لكل عملة',inputSchema:O({}),execute:async()=>pfDump()},
   {name:'get_market',description:'يرجع بيانات سوق عملة واحدة: السعر والتغير وRSI والتوصية والدعم والمقاومة وخطة مقترحة',inputSchema:O({symbol:sym},['symbol']),execute:async({symbol})=>mktDump(symClean(symbol))},
+  {name:'get_news',description:'يرجع آخر الأخبار والقرارات المسجلة في التطبيق',inputSchema:O({}),execute:async()=>evDump()},
+  {name:'add_news',description:'يسجل خبراً أو قراراً يؤثر على السعر ليدخل في التحليل. direction: 1 إيجابي، -1 سلبي، 0 غير واضح. strength من 1 إلى 5. asset رمز عملة أو ALL',inputSchema:O({title:{type:'string'},direction:{type:'number'},strength:{type:'number'},asset:{type:'string'},date:{type:'string',description:'YYYY-MM-DD، الافتراضي اليوم'},type:{type:'string',enum:EV_TYPES}},['title','direction']),execute:async a=>{
+    const t=String(a.title||'').trim().slice(0,200);if(!t)throw new Error('العنوان مطلوب');const asset=!a.asset||String(a.asset).toUpperCase()==='ALL'?'ALL':symOf(a.asset);const dir=+a.direction>0?1:+a.direction<0?-1:0;
+    addEvent({date:/^\d{4}-\d{2}-\d{2}$/.test(a.date||'')?a.date:fmtD(Date.now()),type:EV_TYPES.includes(a.type)?a.type:'أخرى',dir,str:clamp(Math.round(+a.strength||3),1,5),asset,title:t});CHAT.touched=true;chatMsg('act','✓ سجّل الخبر: '+t);return {ok:true}}},
+  {name:'remove_news',description:'يحذف خبراً مسجلاً بمعرّفه id من get_news. لا تستخدمه إلا بطلب صريح من المستخدم',inputSchema:O({id:{type:'string'}},['id']),execute:async({id})=>{const n=S.events.length;S.events=S.events.filter(e=>e.id!==id);if(S.events.length===n)throw new Error('الخبر غير موجود');LS.set('mr.events',S.events);CHAT.touched=true;renderAll();chatMsg('act','✓ حذف خبراً');return {ok:true}}},
+  {name:'get_whale_records',description:'يرجع حركات الحيتان التي سجلها المستخدم يدوياً',inputSchema:O({}),execute:async()=>whDump()},
+  {name:'add_whale_record',description:'يسجل حركة حوت يدوياً. kind: out سحب من منصة (إيجابي)، in إيداع في منصة (سلبي)، buy شراء كبير، sell بيع كبير، move تحويل بين محافظ',inputSchema:O({symbol:sym,kind:{type:'string',enum:Object.keys(KIND)},usd:{type:'number'},note:{type:'string'},date:{type:'string'}},['symbol','kind','usd']),execute:async a=>{
+    if(!KIND[a.kind])throw new Error('نوع غير معروف');const usd=num(a.usd,'usd',1);S.whales.push({id:uid(),date:/^\d{4}-\d{2}-\d{2}$/.test(a.date||'')?a.date:fmtD(Date.now()),kind:a.kind,usd,note:String(a.note||'').slice(0,200),asset:symOf(a.symbol)});LS.set('mr.whales',S.whales);CHAT.touched=true;renderAll();chatMsg('act','✓ سجّل حركة حوت: '+KIND[a.kind]+' $'+fn(usd,0));return {ok:true}}},
+  {name:'remove_whale_record',description:'يحذف حركة حوت مسجلة بمعرّفها id. لا تستخدمه إلا بطلب صريح',inputSchema:O({id:{type:'string'}},['id']),execute:async({id})=>{const n=S.whales.length;S.whales=S.whales.filter(e=>e.id!==id);if(S.whales.length===n)throw new Error('غير موجودة');LS.set('mr.whales',S.whales);CHAT.touched=true;renderAll();chatMsg('act','✓ حذف حركة حوت');return {ok:true}}},
+  {name:'set_risk_calculator',description:'يملأ حاسبة المخاطر في صفحة النصائح: رأس المال، نسبة المخاطرة %، سعر الدخول، سعر وقف الخسارة، وسعر الدولار بالجنيه (كلها اختيارية)',inputSchema:O({capital:{type:'number'},risk_pct:{type:'number'},entry:{type:'number'},stop:{type:'number'},usd_egp:{type:'number'}}),execute:async a=>{
+    const map={capital:'rCap',risk_pct:'rRisk',entry:'rEntry',stop:'rStop',usd_egp:'rFx'},ch=[];for(const k in map)if(a[k]!=null){$(map[k]).value=num(a[k],k,0);$(map[k]).dispatchEvent(new Event('input',{bubbles:true}));ch.push(k)}
+    if(!ch.length)throw new Error('لا قيم');location.hash='advice';savePrefs();touchedUI('عدّل حاسبة المخاطر');return {ok:true,set:ch}}},
+  {name:'set_price_source',description:'يختار مصدر الأسعار: auto تلقائي، binance، bybit',inputSchema:O({source:{type:'string',enum:['auto','binance','bybit']}},['source']),execute:async({source})=>{if(!['auto','binance','bybit'].includes(source))throw new Error('مصدر غير صالح');const el=$('srcSel');el.value=source;el.dispatchEvent(new Event('change'));touchedUI('مصدر الأسعار: '+source);return {ok:true}}},
   {name:'set_cash',description:'يضبط الرصيد النقدي المتاح بالدولار إلى هذه القيمة',inputSchema:O({amount_usd:{type:'number'}},['amount_usd']),execute:async({amount_usd})=>{S.pf.cash=num(amount_usd,'amount_usd');touched('الرصيد النقدي صار $'+fn(S.pf.cash,2));return {ok:true,cash_usd:S.pf.cash}}},
-  {name:'add_holding',description:'يضيف شراءً لعملة (يدمج مع الموجود ويحسب متوسط السعر). أعطِ amount_usd أو quantity. إن لم يُذكر avg_price يُستخدم سعر السوق الحالي',inputSchema:O({symbol:sym,amount_usd:{type:'number'},quantity:{type:'number'},avg_price:{type:'number',description:'سعر الشراء'}},['symbol']),execute:async a=>{
+  {name:'add_holding',description:'يضيف شراءً لعملة في المحفظة (يدمج مع الموجود ويحسب متوسط السعر). أعطِ amount_usd أو quantity. إن لم يُذكر avg_price يُستخدم سعر السوق الحالي',inputSchema:O({symbol:sym,amount_usd:{type:'number'},quantity:{type:'number'},avg_price:{type:'number',description:'سعر الشراء'}},['symbol']),execute:async a=>{
     const k=symClean(a.symbol),px=lastPx(k),avg=a.avg_price!=null?num(a.avg_price,'avg_price',1e-12):px;let qty;
     if(a.quantity!=null)qty=num(a.quantity,'quantity',1e-12);else if(a.amount_usd!=null)qty=num(a.amount_usd,'amount_usd',.01)/avg;else throw new Error('أعطِ amount_usd أو quantity');
     const ex=S.pf.holds.find(x=>x.sym===k);if(ex){const q=ex.qty+qty;ex.avg=(ex.qty*ex.avg+qty*avg)/q;ex.qty=q}else S.pf.holds.push({id:uid(),sym:k,qty,avg});
     touched('أضاف '+qtyFmt(qty)+' '+k+' بسعر '+fp(avg));const h2=S.pf.holds.find(x=>x.sym===k);return {ok:true,symbol:k,quantity:r6(h2.qty),avg_buy_price:h2.avg}}},
-  {name:'set_holding',description:'يضبط كمية و/أو متوسط سعر شراء عملة موجودة ليساوي القيم المعطاة (للتعديل أو لتسجيل بيع جزئي بتخفيض الكمية). ينشئها إن لم تكن موجودة',inputSchema:O({symbol:sym,quantity:{type:'number'},avg_price:{type:'number'}},['symbol']),execute:async a=>{
+  {name:'set_holding',description:'يضبط كمية و/أو متوسط سعر شراء عملة في المحفظة ليساوي القيم المعطاة (للتعديل أو لتسجيل بيع جزئي بتخفيض الكمية). ينشئها إن لم تكن موجودة',inputSchema:O({symbol:sym,quantity:{type:'number'},avg_price:{type:'number'}},['symbol']),execute:async a=>{
     const k=symClean(a.symbol);let ex=S.pf.holds.find(x=>x.sym===k);if(!ex){ex={id:uid(),sym:k,qty:0,avg:lastPx(k)};S.pf.holds.push(ex)}
     if(a.quantity!=null)ex.qty=num(a.quantity,'quantity');if(a.avg_price!=null)ex.avg=num(a.avg_price,'avg_price',1e-12);
     if(ex.qty<=0){S.pf.holds=S.pf.holds.filter(x=>x!==ex);touched('حذف '+k+' لأن كميتها صفر');return {ok:true,removed:true}}
     touched('ضبط '+k+': الكمية '+qtyFmt(ex.qty)+' ومتوسط الشراء '+fp(ex.avg));return {ok:true,symbol:k,quantity:r6(ex.qty),avg_buy_price:ex.avg}}},
   {name:'remove_holding',description:'يحذف عملة بالكامل من المحفظة. لا تستخدمه إلا إذا طلب المستخدم الحذف صراحة، وعندها confirmed=true',inputSchema:O({symbol:sym,confirmed:{type:'boolean'}},['symbol','confirmed']),execute:async a=>{
     if(a.confirmed!==true)throw new Error('اطلب تأكيد المستخدم أولاً');const k=symClean(a.symbol);if(!S.pf.holds.some(x=>x.sym===k))throw new Error(k+' غير موجودة في المحفظة');S.pf.holds=S.pf.holds.filter(x=>x.sym!==k);touched('حذف '+k+' من المحفظة');return {ok:true}}},
-  {name:'clear_portfolio',description:'يمسح كل العملات ويصفّر الرصيد النقدي. لا تستخدمه إلا بعد تأكيد صريح من المستخدم في رسالته، وعندها confirmed=true',inputSchema:O({confirmed:{type:'boolean'}},['confirmed']),execute:async a=>{
+  {name:'clear_portfolio',description:'يمسح كل العملات ويصفّر الرصيد النقدي. لا تستخدمه إلا بعد تأكيد صريح من المستخدم، وعندها confirmed=true',inputSchema:O({confirmed:{type:'boolean'}},['confirmed']),execute:async a=>{
     if(a.confirmed!==true)throw new Error('اطلب تأكيد المستخدم أولاً');S.pf={cash:0,holds:[]};touched('مسح المحفظة بالكامل');return {ok:true}}}
-  ]}
+  ];return T}
+function touchedUI(msg){chatMsg('act','✓ '+msg)}
 function symClean(x){return symOf(x)}
-const CHAT_INSTR='أنت مساعد داخل تطبيق «مرصد العملات» يساعد المستخدم في إدارة سجل محفظته. اكتب بالعربية البسيطة وبإيجاز.\nالقواعد:\n- يمكنك قراءة المحفظة والسوق وتعديل سجل المحفظة بالأدوات فقط، ولا تنفذ صفقات في أي بورصة ولا تدّعي ذلك.\n- لا تعدّل شيئاً إلا إذا طلب المستخدم ذلك بوضوح. إن كان الطلب غامضاً أو ينقصه رقم، اسأل سؤالاً واحداً قصيراً.\n- إن لم يذكر المستخدم سعر الشراء فاستخدم سعر السوق الحالي (الأداة تفعل ذلك) واذكر له السعر المستخدم.\n- المبالغ بالدولار تعني amount_usd، وعدد العملات يعني quantity. «بعت نصف X» أو «بعت 30%» تعني خفض الكمية بـ set_holding بعد قراءة الكمية الحالية بـ get_portfolio. لا تغيّر الرصيد النقدي عند البيع إلا إذا طلب ذلك، لكن اعرض عليه إضافة حصيلة البيع إلى النقد.\n- الحذف الكامل أو مسح المحفظة يتطلب تأكيداً صريحاً من المستخدم في رسالته.\n- بعد أي تعديل لخّص ما تغيّر بأرقامه. عند طلب نصيحة اقرأ get_portfolio وget_market ثم أجب بأرقام محددة (كم تبيع أو تشتري وبأي سعر ووقف الخسارة). لا تخترع أسعاراً، واذكر أن المصدر لقطة إن لم تكن البيانات مباشرة. هذه ليست نصيحة مالية مضمونة.';
+const CHAT_INSTR='أنت مساعد داخل تطبيق «مرصد العملات» ويمكنك التحكم بكل أجزائه بالأدوات: فتح الصفحات، تغيير العملة والإطار الزمني والمؤشرات والوضع، قراءة السوق وفحص كل العملات، تعديل المحفظة، تسجيل الأخبار وحركات الحيتان، ضبط حاسبة المخاطر ومصدر الأسعار. اكتب بالعربية البسيطة وبإيجاز.\nالقواعد:\n- لا تنفذ صفقات في أي بورصة ولا تدّعي ذلك. أنت تعدّل سجلات التطبيق وعرضه فقط.\n- لا تغيّر شيئاً إلا إذا طلب المستخدم ذلك بوضوح. إن كان الطلب غامضاً أو ينقصه رقم، اسأل سؤالاً واحداً قصيراً. أسئلة المعلومات أجب عنها بقراءة الأدوات دون تغيير.\n- ابدأ بـ get_app_state إن لم تعرف الحالة. للأخبار والحيتان استخدم get_news وget_whale_records قبل الحذف.\n- إن لم يذكر المستخدم سعر الشراء فالأداة تستخدم سعر السوق الحالي، فاذكر له السعر المستخدم.\n- المبالغ بالدولار تعني amount_usd، وعدد العملات يعني quantity. «بعت نصف X» أو «بعت 30%» تعني خفض الكمية بـ set_holding بعد قراءة الكمية بـ get_portfolio. لا تغيّر الرصيد النقدي عند البيع إلا إذا طلب، لكن اعرض عليه إضافة الحصيلة.\n- الحذف (عملة أو خبر أو حركة حوت) أو مسح المحفظة يتطلب طلباً صريحاً من المستخدم، ومسح المحفظة وحذف عملة يحتاجان confirmed=true بعد تأكيده.\n- لا تسجل خبراً من عندك. سجّل فقط ما يعطيك المستخدم. لا تخترع أسعاراً، واذكر أن المصدر لقطة إن لم تكن البيانات مباشرة.\n- بعد أي تعديل لخّص ما تغيّر بأرقامه. عند طلب نصيحة اقرأ get_portfolio وget_market أو scan_market ثم أجب بأرقام محددة (كم تبيع أو تشتري وبأي سعر ووقف الخسارة). هذه ليست نصيحة مالية مضمونة.';
 async function chatSend(){
   const inp=$('chIn'),txt=inp.value.trim();if(!txt)return;
   if(!SAMPLE){chatMsg('ai','المساعد يعمل داخل Claude فقط.');return}
@@ -1149,9 +1181,10 @@ async function chatSend(){
   try{const r=await SAMPLE(CHAT_INSTR+(tr?'\n\nالمحادثة السابقة:\n'+tr:'')+'\n\nطلب المستخدم الآن: '+txt,{model:'claude-sonnet-5-5',modelTier:'default',cache:false,tools:chatTools(),onText:({text})=>{if(text)renderMD(bub,text)}});
     renderMD(bub,r.text||'تم.');CHAT.hist.push({r:'user',t:txt},{r:'ai',t:r.text||''})}
   catch(e){bub.textContent=e&&e.code==='not_granted'?'لم تتم الموافقة على استخدام المساعد.':e&&e.code==='rate_limited'?'وصلت للحد المؤقت للطلبات، جرّب بعد قليل.':'تعذّر الرد: '+((e&&e.message)||e)}
-  if(CHAT.touched){CHAT.undo=CHAT.pre;$('chUndo').disabled=false}
+  if(CHAT.pre&&JSON.stringify(CHAT.pre)!==JSON.stringify(S.pf)){CHAT.undo=CHAT.pre;$('chUndo').disabled=false}
   $('chSend').disabled=!SAMPLE;$('chLog').scrollTop=$('chLog').scrollHeight}
 function setupChat(){
+  const dock=$('chDock'),fab=$('chFab');fab.onclick=()=>{dock.hidden=false;fab.hidden=true;setTimeout(()=>$('chIn').focus(),50)};$('chClose').onclick=()=>{dock.hidden=true;fab.hidden=false};
   $('chSend').onclick=chatSend;$('chIn').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();chatSend()}});
   $('chUndo').onclick=()=>{if(!CHAT.undo)return;S.pf=CHAT.undo;CHAT.undo=null;savePF();$('chUndo').disabled=true;renderAll();chatMsg('act','↩ تم التراجع عن آخر تعديل')};
   $('pfExport').onclick=async()=>{const t=JSON.stringify(S.pf);try{await navigator.clipboard.writeText(t);$('pfExport').textContent='تم النسخ'}catch(e){$('pfImpText').value=t;$('pfExport').textContent='انسخ النص من الخانة أسفله'}setTimeout(()=>$('pfExport').textContent='انسخ بيانات محفظتي',2500)};
