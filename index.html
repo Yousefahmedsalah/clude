@@ -553,9 +553,9 @@ function recommend(A){
   const label=score>=55?'شراء قوي':score>=15?'شراء':score>-15?'انتظار':score>-55?'بيع / تخفيف':'بيع قوي';
   const dir=score>=15?1:score<=-15?-1:0;
   let plan=null;
-  if(dir){const R0=1.5*atr;let stop;
-    if(dir>0){stop=c-R0;if(sup&&c-sup.p<3*atr)stop=Math.min(stop,sup.p-.3*atr)}else{stop=c+R0;if(res&&res.p-c<3*atr)stop=Math.max(stop,res.p+.3*atr)}
-    const r=Math.abs(c-stop);plan={dir,entry:c,stop,t1:c+dir*1.5*r,t2:c+dir*2.5*r,t3:c+dir*4*r,r,riskPct:r/c*100,nextLevel:dir>0?res:sup}}
+  if(dir>0){const R0=1.5*atr;let stop;
+    stop=c-R0;if(sup&&c-sup.p<3*atr)stop=Math.min(stop,sup.p-.3*atr);
+    const r=Math.abs(c-stop);plan={dir,entry:c,stop,t1:c+dir*1.5*r,t2:c+dir*2.5*r,t3:c+dir*4*r,r,riskPct:r/c*100,nextLevel:res}}
   return {score,label,dir,F,agree:isFinite(agree)?agree:0,plan,sup,res,WS,NS,atr}}
 
 /* ============ الشارت ============ */
@@ -662,7 +662,7 @@ function ctxText(sym){
    `دعم أقرب: ${R.sup?fp(R.sup.p):'—'} | مقاومة أقرب: ${R.res?fp(R.res.p):'—'}`,
    `التوصية الآلية: ${R.label} (نقاط ${R.score.toFixed(0)} من 100±، توافق ${(R.agree*100).toFixed(0)}%)`,
    'تفصيل العوامل: '+R.F.map(f=>`${f.name} ${f.s.toFixed(1)}`).join(' | ')];
-  if(R.plan){const P=R.plan;L.push(`خطة آلية (${P.dir>0?'شراء':'بيع'}): دخول ${fp(P.entry)}، وقف ${fp(P.stop)}، أهداف ${fp(P.t1)} / ${fp(P.t2)} / ${fp(P.t3)}`)}
+  if(R.plan){const P=R.plan;L.push(`خطة شراء آلية: دخول ${fp(P.entry)}، وقف ${fp(P.stop)}، أهداف ${fp(P.t1)} / ${fp(P.t2)} / ${fp(P.t3)}`)}
   const wl=A.whale.slice(-5).map(w=>`${fmtD(w.t)} ${w.type} حجم ${w.x}× المعتاد`);if(wl.length)L.push('آخر أحداث الحيتان من الحجم: '+wl.join(' ؛ '));
   const ev=S.events.filter(e=>e.asset==='ALL'||e.asset===sym).slice(-8).map(e=>`${e.date} ${e.title} (${+e.dir>0?'إيجابي':+e.dir<0?'سلبي':'غير واضح'} ${e.str}/5)`);if(ev.length)L.push('الأحداث المسجلة: '+ev.join(' ؛ '));
   const wm=S.whales.filter(e=>!e.asset||e.asset===sym).slice(-6).map(e=>`${e.date} ${KIND[e.kind]} ${money(+e.usd)}$`);if(wm.length)L.push('تحويلات الحيتان المسجلة: '+wm.join(' ؛ '));
@@ -693,14 +693,14 @@ function renderCandles(){
       h('dt',null,'التذبذب (ATR)'),h('dd',null,h('span',{class:'mono'},fn(R.atr/c.c*100,2)+'%'))));
   rc.append(h('div',{class:'hr'}));
   if(R.plan){const P=R.plan,rr=x=>Math.abs(x-P.entry)/P.r;
-    rc.append(h('h3',null,P.dir>0?'خطة شراء مقترحة':'خطة بيع مقترحة (لمن يتداول الهبوط)'),
+    rc.append(h('h3',null,'خطة شراء مقترحة'),
       h('dl',{class:'kv'},h('dt',null,'الدخول'),h('dd',null,h('span',{class:'mono'},fp(P.entry))),
         h('dt',null,'وقف الخسارة'),h('dd',null,h('span',{class:'mono dn'},fp(P.stop)+'  ('+fn(P.riskPct,2)+'%)')),
         h('dt',null,'الهدف 1'),h('dd',null,h('span',{class:'mono up'},fp(P.t1)+'  1.5R')),
         h('dt',null,'الهدف 2'),h('dd',null,h('span',{class:'mono up'},fp(P.t2)+'  2.5R')),
         h('dt',null,'الهدف 3'),h('dd',null,h('span',{class:'mono up'},fp(P.t3)+'  4R'))),
-      h('p',{class:'muted small',style:'margin:10px 0 0'},P.nextLevel?`أقرب ${P.dir>0?'مقاومة':'دعم'} في ${fp(P.nextLevel.p)}، وهو ${rr(P.nextLevel.p)<1.5?'قبل الهدف 1 فاحذر':'بعد الهدف 1'}.`:'لا مستوى قريب يعيق الأهداف.'))}
-  else rc.append(h('h3',null,'لا صفقة الآن'),h('p',{class:'muted small',style:'margin:6px 0 0'},'النقاط داخل منطقة الحياد. الانتظار قرار، ولا تدخل لمجرد أنك تريد الدخول. ارصد كسر '+(R.res?fp(R.res.p):'المقاومة')+' للأعلى أو '+(R.sup?fp(R.sup.p):'الدعم')+' للأسفل.'));
+      h('p',{class:'muted small',style:'margin:10px 0 0'},P.nextLevel?`أقرب مقاومة في ${fp(P.nextLevel.p)}، وهو ${rr(P.nextLevel.p)<1.5?'قبل الهدف 1 فاحذر':'بعد الهدف 1'}.`:'لا مستوى قريب يعيق الأهداف.'))}
+  else rc.append(h('h3',null,R.dir<0?'لا تشترِ الآن':'لا صفقة الآن'),h('p',{class:'muted small',style:'margin:6px 0 0'},(R.dir<0?'الإشارة سلبية. إن كان عندك هذه العملة فراجع صفحة محفظتي لمعرفة هل تخفف أو تبيع. ':'النقاط داخل منطقة الحياد.')+' الانتظار قرار، ولا تدخل لمجرد أنك تريد الدخول. ارصد كسر '+(R.res?fp(R.res.p):'المقاومة')+' للأعلى أو '+(R.sup?fp(R.sup.p):'الدعم')+' للأسفل.'));
   rc.append(h('div',{class:'hr'}),execNode(S.sym,A,R),h('div',{class:'hr'}),h('p',{class:'small',style:'margin:0 0 6px'},h('span',{class:'up'},'● '),'تحليل مباشر يتجدد تلقائياً مع كل حركة سعر. آخر تحديث ',h('span',{class:'mono'},new Date().toTimeString().slice(0,8))),h('p',{class:'muted small',style:'margin:0'},'الوقف مبني على 1.5 ATR أو آخر دعم/مقاومة أيهما أنسب. الأرقام تقدير آلي وليست أمر تنفيذ.'));
   // العوامل
   const fc=$('factorsCard');const top=R.F.filter(f=>Math.abs(f.s)>.3).sort((x,y)=>Math.abs(y.w*y.s)-Math.abs(x.w*x.s)).slice(0,3);
@@ -839,16 +839,17 @@ function renderAdvice(){
   calcRisk();applyAI()}
 function calcRisk(){
   const cap=+$('rCap').value,rk=+$('rRisk').value,en=+$('rEntry').value,sp=+$('rStop').value,fx=+$('rFx').value,o=$('rOut');
+  if(sp>=en&&en>0&&sp>0){o.replaceChildren(h('p',{class:'muted small'},'وقف الخسارة يجب أن يكون أقل من سعر الدخول (شراء فقط).'));return}
   if(!(cap>0&&rk>0&&en>0&&sp>0)||en===sp){o.replaceChildren(h('p',{class:'muted small'},'أدخل رأس المال ونسبة المخاطرة وسعري الدخول والوقف لتظهر النتيجة.'));return}
-  const risk=cap*rk/100,units=risk/Math.abs(en-sp),notional=units*en,lev=notional/cap,dir=sp<en?1:-1;
+  const risk=cap*rk/100,units=risk/Math.abs(en-sp),notional=units*en,lev=notional/cap;
   const E=v=>fx>0?'  ('+fn(v*fx,0)+' ج.م)':'';
-  const rows=[['أقصى خسارة عند الوقف','$'+fn(risk,2)+E(risk),'dn'],['عدد الوحدات',fn(units,units<1?6:3),''],['قيمة الصفقة','$'+fn(notional,2),''],['الرافعة اللازمة',fn(lev,2)+'×',lev>1.05?'dn':'up']];
+  const rows=[['أقصى خسارة عند الوقف','$'+fn(risk,2)+E(risk),'dn'],['عدد الوحدات',fn(units,units<1?6:3),''],['قيمة الصفقة','$'+fn(notional,2),''],['نسبة الصفقة من رأس مالك',fn(lev*100,0)+'%',lev>1.0?'dn':'up']];
   [1.5,2.5,4].forEach((m,j)=>rows.push(['ربح عند الهدف '+(j+1)+' ('+m+'R)','$'+fn(risk*m,2)+E(risk*m),'up']));
   o.replaceChildren(h('dl',{class:'kv'},rows.flatMap(([a,b,k])=>[h('dt',null,a),h('dd',null,h('span',{class:'mono '+k},b))])),
-    h('p',{class:'muted small',style:'margin:10px 0 0'},(lev>1.05?'تحتاج رافعة أو هامش لتنفيذ هذا الحجم. الأسلم تقريب الوقف أو تقليل الحجم لتبقى القيمة ضمن رأس مالك. ':'الحجم ضمن رأس مالك دون رافعة. ')+(dir>0?'الصفقة شراء.':'الصفقة بيع على المكشوف وهي أخطر لأن الخسارة غير محدودة نظرياً.')))}
+    h('p',{class:'muted small',style:'margin:10px 0 0'},(lev>1.0?'هذا الحجم أكبر من رأس مالك. قرّب الوقف من الدخول أو قلل نسبة المخاطرة ليبقى ضمن ما تملك.':'الحجم ضمن رأس مالك.')))}
 function setupAdvice(){
   ['rCap','rRisk','rEntry','rStop','rFx'].forEach(id=>$(id).addEventListener('input',calcRisk));
-  $('rFill').onclick=()=>{const R=recommend(getA(S.sym,S.f));if(!R.plan){$('rOut').replaceChildren(h('p',{class:'muted small'},'لا خطة آلية الآن لأن التوصية «انتظار». أدخل أرقامك بنفسك.'));return}$('rEntry').value=+R.plan.entry.toPrecision(7);$('rStop').value=+R.plan.stop.toPrecision(7);calcRisk()};
+  $('rFill').onclick=()=>{const R=recommend(getA(S.sym,S.f));if(!R.plan){$('rOut').replaceChildren(h('p',{class:'muted small'},'لا خطة شراء آلية الآن لأن التوصية ليست شراءً. أدخل أرقامك بنفسك.'));return}$('rEntry').value=+R.plan.entry.toPrecision(7);$('rStop').value=+R.plan.stop.toPrecision(7);calcRisk()};
   $('adAI').onclick=async()=>{const p=`أنت مستشار تداول حذر. اكتب تقريراً شاملاً عن العملة بناءً على البيانات التالية فقط، دون اختراع أخبار أو أسعار لم تُذكر.\nالأقسام: ## الخلاصة ## قراءة الشموع والمؤشرات ## الحيتان ## الأخبار والقرارات المؤثرة ## خطة التداول (دخول/وقف/أهداف أو انتظار) ## المخاطر وما يلغي الفكرة.\nأشر إلى تعارض العوامل إن وُجد. إذا كانت البيانات تجريبية فنبّه أن التقرير لتجربة الأداة فقط.\n\nالبيانات:\n${ctxText(S.sym)}\n\n${STYLE_RULES}`;S.aiReport=await aiText(p,$('adOut'),{modelTier:'complex'})};
   $('adCopy').onclick=async()=>{const txt=S.aiReport||$('adOut').innerText||ctxText(S.sym);try{await navigator.clipboard.writeText(txt);$('adCopy').textContent='تم النسخ'}catch(e){$('adCopy').textContent='حدد النص وانسخه يدوياً'}setTimeout(()=>$('adCopy').textContent='انسخ التقرير',1800)};
 }
