@@ -36,6 +36,8 @@ a{color:var(--blue)}
 .ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 select,input,textarea{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 10px;min-width:0}
 select{cursor:pointer}
+@media (hover:none) and (pointer:coarse){select,input,textarea{font-size:16px}}
+html{-webkit-text-size-adjust:100%}
 textarea{width:100%;resize:vertical}
 .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .seg button{background:transparent;border:0;padding:7px 14px;cursor:pointer;color:var(--mut);font-family:var(--mono)}
@@ -1185,7 +1187,7 @@ async function chatSend(){
   if(CHAT.pre&&JSON.stringify(CHAT.pre)!==JSON.stringify(S.pf)){CHAT.undo=CHAT.pre;$('chUndo').disabled=false}
   $('chSend').disabled=!SAMPLE;$('chLog').scrollTop=$('chLog').scrollHeight}
 function setupChat(){
-  const dock=$('chDock'),fab=$('chFab');fab.onclick=()=>{dock.hidden=false;fab.hidden=true;setTimeout(()=>$('chIn').focus(),50)};$('chClose').onclick=()=>{dock.hidden=true;fab.hidden=false};
+  const dock=$('chDock'),fab=$('chFab');fab.onclick=()=>{dock.hidden=false;fab.hidden=true;if(!matchMedia('(pointer:coarse)').matches)setTimeout(()=>$('chIn').focus(),50)};$('chClose').onclick=()=>{dock.hidden=true;fab.hidden=false};
   $('chSend').onclick=chatSend;$('chIn').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();chatSend()}});
   $('chUndo').onclick=()=>{if(!CHAT.undo)return;S.pf=CHAT.undo;CHAT.undo=null;savePF();$('chUndo').disabled=true;renderAll();chatMsg('act','↩ تم التراجع عن آخر تعديل')};
   $('pfExport').onclick=async()=>{const t=JSON.stringify(S.pf);try{await navigator.clipboard.writeText(t);$('pfExport').textContent='تم النسخ'}catch(e){$('pfImpText').value=t;$('pfExport').textContent='انسخ النص من الخانة أسفله'}setTimeout(()=>$('pfExport').textContent='انسخ بيانات محفظتي',2500)};
