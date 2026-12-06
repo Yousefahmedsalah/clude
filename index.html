@@ -978,7 +978,7 @@ async function loadSnapshot(){
   try{const m=await (await fetch('data/meta.json')).json();SNAP_AT=m.fetched;
     await Promise.all(DEMO.map(async d=>{if(S.data[d.s]&&S.data[d.s].src==='custom')return;const r=await fetch('data/'+d.s+'.json');if(!r.ok)return;const a=await r.json();if(a.length>=200)S.data[d.s]={name:d.n,base:toC(a),baseMs:3600e3,demo:false,src:'snapshot'}}));return true}catch(e){return false}}
 const HAL={BTC:'sc',ETH:'sc',ADA:'sc',LINK:'sc',LTC:'sc',BCH:'sc',DOT:'sc',ATOM:'sc',XLM:'sc',UNI:'sc',XRP:'dis',SOL:'dis',NEAR:'dis'};
-const HAL_T={sc:['✓ مباحة','ضمن قائمة الأصول الرقمية المتوافقة مع الشريعة لدى هيئة الأوراق المالية الماليزية (مجلسها الشرعي)، للشراء والاحتفاظ فقط'],dis:['◐ مختلف عليها','تقييم الشركات المتخصصة يميل للإباحة لكن غير موجودة في كل القوائم الرسمية، وتختلف الفتاوى'],unk:['؟ غير مؤكدة','لم أجد فحصاً شرعياً موثوقاً لها، فلا تعتمدها قبل أن تتأكد من جهة تثق بها']};
+const HAL_T={sc:['✓ مباحة','ضمن قائمة الأصول الرقمية المتوافقة مع الشريعة لدى هيئة الأوراق المالية الماليزية (مجلسها الشرعي)، للشراء والاحتفاظ فقط'],dis:['✓ مباحة (حسب شركات الفحص)','تعتبرها شركات الفحص الشرعي المتخصصة مباحة للشراء والاحتفاظ، لكنها ليست في قائمة هيئة الأوراق المالية الماليزية، فالحكم أقل توثيقاً'],unk:['؟ غير مؤكدة','لم أجد فحصاً شرعياً موثوقاً لها، فلا تعتمدها قبل أن تتأكد من جهة تثق بها']};
 const halOf=sym=>HAL[sym]||'unk';
 const halOnly=()=>LS.get('mr.halal',true);
 const BY='https://api.bybit.com/v5/market/';
@@ -1423,7 +1423,7 @@ function buildRecs(){
     if((K.div&&K.div.t==='bear')||NS.s<-.6){if(conf==='عالية')conf='متوسطة'}
     cands.push({sym,d,K,R,NS,WS,c,atr,conv,pos,tot:ev.length,conf,row:held.get(sym)||null,ev,f})}
   // الشراء
-  const buys=[],hOnly=halOnly(),okH=o=>!hOnly||halOf(o.sym)==='sc';
+  const buys=[],hOnly=halOnly(),okH=o=>!hOnly||['sc','dis'].includes(halOf(o.sym));
   for(const o of cands){const {K,R,c,atr}=o;if(!o.row&&!okH(o))continue;
     const bearDiv=K.div&&K.div.t==='bear',supBroken=K.tl.sup&&c<K.tl.sup.at;
     const pc=pxCheck(o.sym);o.px=pc;if(pc.status==='bad')continue;
@@ -1489,7 +1489,7 @@ function buyCard(b,rank,B){
   return h('section',{class:'card rec-card',style:'border-inline-start:4px solid var(--up)'},
     h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},
       h('div',null,h('span',{class:'muted small'},'#'+rank+' · '+b.d.name),h('h2',{style:'margin-top:2px'},head)),
-      h('div',{class:'row'},h('span',{class:'pill '+(halOf(sym)==='sc'?'u':halOf(sym)==='dis'?'ac':'d'),title:HAL_T[halOf(sym)][1]},HAL_T[halOf(sym)][0]),h('span',{class:'pill u'},'قوة التوصية '+b.conv),h('span',{class:'pill '+(b.conf==='عالية'?'u':b.conf==='متوسطة'?'ac':'n')},'ثقة '+b.conf+' ('+b.pos+'/'+b.tot+')'))),
+      h('div',{class:'row'},h('span',{class:'pill '+(halOf(sym)==='unk'?'d':'u'),title:HAL_T[halOf(sym)][1]},HAL_T[halOf(sym)][0]),h('span',{class:'pill u'},'قوة التوصية '+b.conv),h('span',{class:'pill '+(b.conf==='عالية'?'u':b.conf==='متوسطة'?'ac':'n')},'ثقة '+b.conf+' ('+b.pos+'/'+b.tot+')'))),
     h('p',{style:'margin:8px 0 0'},'الكمية ≈ ',h('b',{class:'mono'},qtyFmt(units)+' '+sym),' بسعر السوق الحالي ',h('b',{class:'mono'},'$'+fp(c)),'. التنفيذ: ',h('b',{class:'mono'},'$'+fn(now,0)),' الآن، و',h('b',{class:'mono'},'$'+fn(amt-now,0)),' بأمر محدد عند ارتداد قرب ',h('b',{class:'mono'},'$'+fp(dip)),'. إذا لم يصله السعر خلال بضع شموع فاكتفِ بالنصف الأول.'),
     h('div',{class:'two',style:'margin-top:10px'},
       recKV([['وقف الخسارة','$'+fp(b.stop)+'  (-'+((b.risk/c)*100).toFixed(1)+'%)','dn'],['أقصى خسارة عند الوقف','$'+fn(units*b.risk,2)+' ('+(units*b.risk/B.capital*100).toFixed(2)+'% من رأس مالك)','dn'],['نسبة العائد للمخاطرة','1 : '+b.rr.toFixed(1),'up']]),
@@ -1530,13 +1530,13 @@ function renderRecs(){
     B.hyp?h('p',{class:'note',style:'margin:12px 0 0'},'لا نقد ولا عملات مسجلة عندك، فالمبالغ أدناه محسوبة على رأس مال افتراضي 1,000$. اكتب نقدك وعملاتك في صفحة «محفظتي» لتصير الأرقام لك.'):null,
     (!B.hyp&&B.cash<=0&&B.buys.length)?h('p',{class:'note',style:'margin:12px 0 0'},'نقدك صفر، فالمبالغ لرأس مالك الكلي. لتنفيذ الشراء حرر نقداً أولاً من توصيات البيع أدناه.'):null));
   kids.push(h('div',{class:'card'},
-    h('label',{class:'row',style:'gap:10px;cursor:pointer'},h('input',{type:'checkbox',checked:halOnly()?'':null,style:'width:20px;height:20px',onchange:e=>{LS.set('mr.halal',e.target.checked);renderRecs()}}),h('b',null,'أقترح عليّ العملات المباحة فقط (ضمن قائمة هيئة الأوراق المالية الماليزية)')),
-    h('p',{class:'muted small',style:'margin:6px 0 0'},halOnly()?'ظاهر لك الآن: BTC ETH ADA LINK LTC BCH DOT ATOM XLM UNI. أي عملة تملكها في محفظتك تظهر لها توصيات بيع وتحكم دائماً.':'ظاهر لك كل العملات، وكل توصية عليها وسم شرعي. الوسم ليس فتوى.'),
+    h('label',{class:'row',style:'gap:10px;cursor:pointer'},h('input',{type:'checkbox',checked:halOnly()?'':null,style:'width:20px;height:20px',onchange:e=>{LS.set('mr.halal',e.target.checked);renderRecs()}}),h('b',null,'أقترح عليّ العملات المباحة فقط (حسب هيئة الأوراق المالية الماليزية وشركات الفحص الشرعي)')),
+    h('p',{class:'muted small',style:'margin:6px 0 0'},halOnly()?'ظاهر لك الآن: BTC ETH ADA LINK LTC BCH DOT ATOM XLM UNI XRP SOL NEAR. أي عملة تملكها في محفظتك تظهر لها توصيات بيع وتحكم دائماً.':'ظاهر لك كل العملات، وكل توصية عليها وسم شرعي. الوسم ليس فتوى.'),
     h('details',{style:'margin-top:10px'},h('summary',{style:'cursor:pointer;color:var(--acc)'},'كيف اخترنا هذه العملات؟ (بحث ومصادر)'),
       h('div',{class:'small',style:'margin-top:8px;line-height:1.9'},
         h('p',{style:'margin:4px 0'},'المعيار الأساسي: وجود العملة في قائمة الأصول الرقمية المتوافقة مع الشريعة لدى المجلس الشرعي لهيئة الأوراق المالية الماليزية، لأنها جهة رسمية منشورة وليست موقعاً تجارياً. أُضيفت من خلالها: ',h('b',null,'ستيلار XLM، كوزموس ATOM، بيتكوين كاش BCH، يوني سواب UNI'),' إلى LTC وADA وLINK وDOT وBTC وETH الموجودة سابقاً.'),
         h('p',{style:'margin:4px 0'},'ثم فحصت أن لكل عملة زوج USDT فوري على Binance وسيولة يومية معقولة (UNI ≈ 80 مليون$، XLM ≈ 28 مليون$، BCH ≈ 21 مليون$، ATOM ≈ 3 ملايين$ فقط فسيولتها أضعف، فاحذر الانزلاق السعري).'),
-        h('p',{style:'margin:4px 0'},'لم أضف ALGO وHBAR لأن إباحتهما جاءت من مواقع تجارية فقط ولم أجدهما في القائمة الرسمية. XRP وSOL وNEAR تعتبرها شركات الفحص مباحة لكنها غير موجودة في كل القوائم، فوسمتها «مختلف عليها». BNB وDOGE وAVAX وTRX وSUI وTON وAPT وسمتها «غير مؤكدة»، وDOGE عملة ميم بلا استخدام حقيقي واضح فلا أنصح بها.'),
+        h('p',{style:'margin:4px 0'},'لم أضف ALGO وHBAR لأن إباحتهما جاءت من مواقع تجارية فقط ولم أجدهما في القائمة الرسمية. XRP وSOL وNEAR تعتبرها شركات الفحص (HalalScreener وغيرها) مباحة للشراء والاحتفاظ، فعاملتها كالمباحة، لكنها غير موجودة في القائمة الرسمية الماليزية فوسمتها «مباحة (حسب شركات الفحص)». وLuno استثنت XRP من قائمتها، والستيكينج عليها خلافي. BNB وDOGE وAVAX وTRX وSUI وTON وAPT وسمتها «غير مؤكدة»، وDOGE عملة ميم بلا استخدام حقيقي واضح فلا أنصح بها.'),
         h('p',{style:'margin:4px 0'},'قواعد ثابتة: شراء وبيع فوري فقط، بدون رافعة أو عقود آجلة أو إقراض بفائدة. الستيكينج مسألة خلافية ولا يدخل في التوصيات. العلماء مختلفون في العملات الرقمية عموماً، وكل قائمة هنا فحص فني وليست فتوى، فارجع لمن تثق به من أهل العلم.'),
         h('p',{style:'margin:4px 0'},'المصادر: ',h('a',{href:'https://www.sc.com.my/digital-assets',target:'_blank',rel:'noopener noreferrer'},'هيئة الأوراق المالية الماليزية'),' · ',h('a',{href:'https://guide.luno.com/hc/en-gb/articles/27884942915741-Which-crypto-assets-are-considered-Shariah-Compliant',target:'_blank',rel:'noopener noreferrer'},'Luno'),' · ',h('a',{href:'https://halalscreener.app/en/halal-crypto',target:'_blank',rel:'noopener noreferrer'},'HalalScreener'))))));
   kids.push(h('h2',{style:'margin:8px 0 0'},'فرص الشراء'));
