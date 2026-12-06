@@ -150,6 +150,7 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
 <nav class="tabs" id="nav" aria-label="الصفحات"><div class="wrap">
   <a href="#candles" data-p="candles">الشموع والتوصيات</a>
   <a href="#recs" data-p="recs" style="color:var(--acc)">★ توصيات</a>
+  <a href="#paper" data-p="paper">تداول تجريبي</a>
   <a href="#portfolio" data-p="portfolio">محفظتي</a>
   <a href="#mycharts" data-p="mycharts">شارتات محفظتي</a>
   <a href="#overview" data-p="overview">نظرة عامة</a>
@@ -277,6 +278,10 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
 </section>
 
 <!-- ===== محفظتي ===== -->
+<section class="page" id="p-paper">
+  <div id="ptBody" style="display:grid;gap:16px"></div>
+</section>
+
 <section class="page" id="p-recs">
   <div id="rcBody" style="display:grid;gap:16px"></div>
 </section>
@@ -916,7 +921,7 @@ function renderPortfolio(){
   if(!rows.length)box.append(h('div',{class:'card empty'},'لم تضف عملات بعد. اختر العملة والمبلغ الذي استثمرته من النموذج أعلاه.'));
   for(const r of rows){const {p}=r;
     box.append(h('div',{class:'card'},
-      h('div',{class:'row',style:'justify-content:space-between'},h('div',{class:'row'},h('h2',null,p.sym),h('span',{class:'pill '+(r.k==='u'?'u':r.k==='d'?'d':'n'),style:'font-size:15px'},r.act)),h('button',{class:'btn sm',onclick:()=>{S.pf.holds=S.pf.holds.filter(x=>x.id!==p.id);savePF();renderAll()}},'حذف من محفظتي')),
+      h('div',{class:'row',style:'justify-content:space-between'},h('div',{class:'row'},h('h2',null,p.sym),h('span',{class:'pill '+(r.k==='u'?'u':r.k==='d'?'d':'n'),style:'font-size:15px'},r.act)),h('div',{class:'row'},h('button',{class:'btn sm pri',onclick:()=>{PFS.open=PFS.open===p.id?null:p.id;PFS.qty='';PFS.px='';renderPortfolio()}},'بيع'),h('button',{class:'btn sm',onclick:()=>{S.pf.holds=S.pf.holds.filter(x=>x.id!==p.id);savePF();renderAll()}},'حذف من محفظتي'))),
       h('div',{class:'two',style:'margin-top:12px'},
         h('dl',{class:'kv',style:'margin:0'},
           h('dt',null,'الكمية'),h('dd',null,h('span',{class:'mono'},fn(p.qty,p.qty<1?6:4))),
@@ -927,9 +932,11 @@ function renderPortfolio(){
           h('dt',null,'وقف الخسارة'),h('dd',null,h('span',{class:'mono dn'},fp(r.stop)),h('div',{class:'muted small'},r.stopNote+' · '+(r.pnlAtStop>=0?'تضمن ربح ':'تخسر ')+usd(Math.abs(r.pnlAtStop))+' من مبلغك الأصلي')),
           h('dt',null,'جني الأرباح'),h('dd',null,h('span',{class:'mono up'},fp(r.tp1)+'  ثم  '+fp(r.tp2)),h('div',{class:'muted small'},'بيع ثلث عند كل هدف')),
           h('dt',null,'التعزيز'),h('dd',null,h('span',{class:'mono'},fp(r.dip)),h('div',{class:'muted small'},'عند ارتداد مع ثبات الدعم فقط')))),
+      PFS.open===p.id?sellPanel(r):null,
       h('div',{class:'hr'}),
       h('div',null,execNode(r.p.sym,r.A,r.R,P),
         h('ul',{style:'margin:0;padding-inline-start:20px'},...r.why.map(w=>h('li',null,w)),h('li',null,'بيع الباقي إذا أغلقت شمعة '+r.ivs+' تحت '+fp(r.stop)+'. لا تنقل الوقف لأسفل.'))))) }
+  if(rows.length||SALES.list.length)box.append(salesCard());
   // نصائح المحفظة
   const T=[],cp=total?cash/total*100:0,avg=rows.length?rows.reduce((a,r)=>a+r.R.score,0)/rows.length:0;
   if(!total)T.push(['','أدخل رصيدك وعملاتك لتظهر النصائح.']);
@@ -1040,10 +1047,11 @@ function updTicker(){const A=getA(S.sym,S.f);if(!A)return;const i=A.n-1,c=A.C[i]
   el.textContent=fp(c.c);const t=$('tkChg');t.textContent=fpc(chg)+' (24س)';t.className='mono '+(chg>=0?'up':'dn');
   if(prev!=null&&prev!==c.c){el.classList.remove('fu','fd');void el.offsetWidth;el.classList.add(c.c>prev?'fu':'fd')}LV.px[S.sym]=c.c}
 function liveRender(curChanged,force){
-  LV.n++;const pg=S.page,f5=force||LV.n%5===0;
+  LV.n++;const pg=S.page,f5=force||LV.n%5===0;ptTick();
   if(pg==='candles'){if(curChanged){updTicker();redraw()}if(f5)renderCandles()}
   else if(pg==='overview'){if(f5)renderOverview()}
   else if(pg==='whales'||pg==='advice'){const a=document.activeElement;if((force||LV.n%10===0)&&!(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)))pg==='whales'?renderWhales():renderAdvice()}
+  else if(pg==='paper'){if(force||LV.n%5===0)renderPaper()}
   else if(pg==='recs'){if(force||LV.n%10===0)renderRecs()}
   else if(pg==='news'){if(force||LV.n%10===0)renderNews()}
   else if(pg==='mycharts'){if(force||LV.n%10===0)renderMyCharts()}
@@ -1500,6 +1508,7 @@ function buyCard(b,rank,B){
     ...(recNews(sym).length?[h('h4',null,'أخبار مؤثرة'),...recNews(sym)]:[]),
     h('h4',null,'ما الذي قد يفسدها؟'),recList(recRisks(b).length?recRisks(b):['لا مخاطر بارزة الآن، لكن التزم بالوقف دائماً.'],'dn'),
     recBar(b),
+    h('div',{class:'row',style:'margin-top:10px'},h('button',{class:'btn pri',type:'button',onclick:()=>{const r=ptBuy(sym,amt,{stop:b.stop,t1:b.t1,t2:b.t2,t3:b.t3,why:'توصية: اشترِ '+sym});if(r.ok){toast('شراء تجريبي: '+qtyFmt(r.qty)+' '+sym+' بسعر '+fp(r.px)+' مع وقف وأهداف','u');location.hash='paper'}else toast(r.msg,'d')}},'جرّبها في التداول التجريبي'),h('span',{class:'muted small'},'تُسجَّل بمبلغ ووقف وأهداف التوصية، بدون فلوس حقيقية.')),
     h('p',{class:'muted small',style:'margin:10px 0 0'},'الدخول مشروط ببقاء الإشارة. إذا أغلقت شمعة 4 ساعات تحت '+fp(b.stop)+' قبل أن تدخل فألغِ الخطة.'))}
 function sellCard(s,B){
   const {o,r}=s,px=r.px,tail=r.p.qty-s.qty;
@@ -1513,6 +1522,7 @@ function sellCard(s,B){
       recKV([['أهداف المتبقي (إن عاد السعر للصعود)','$'+fp(r.tp1)+'  ثم  $'+fp(r.tp2),'up'],['إعادة الشراء عند التصحيح','قرب $'+fp(s.reentry),'up'],['ألغِ البيع إذا','أغلق السعر فوق $'+fp(o.K.sc.up.trig)+' بحجم مؤكد','']])),
     h('h4',null,'لماذا البيع؟'),recList([...s.why,...o.K.ls.filter(x=>x.k==='d').slice(0,3).map(x=>x.t)].slice(0,6),'dn'),
     ...(recNews(o.sym).length?[h('h4',null,'أخبار مؤثرة'),...recNews(o.sym)]:[]),
+    ...(PT.pos.some(x=>x.sym===o.sym)?[h('div',{class:'row',style:'margin-top:10px'},h('button',{class:'btn pri',type:'button',onclick:()=>{const pp=PT.pos.find(x=>x.sym===o.sym),r=ptSell(o.sym,pp.qty*s.pct/100,'توصية بيع '+o.sym);if(r.ok){toast('بيع تجريبي '+o.sym+' ('+usd(r.pnl)+')',r.pnl>=0?'u':'d');location.hash='paper'}}},'نفّذ البيع في التداول التجريبي'))]:[]),
     h('p',{class:'muted small',style:'margin:10px 0 0'},'بعد البيع يزيد نقدك بنحو $'+fn(s.now*px+s.lim*s.limPx,0)+' ويمكن استخدامه في فرص الشراء أعلاه.'))}
 function renderRecs(){
   const box=$('rcBody');if(!box)return;const B=buildRecs(),P=B.P;
@@ -1607,15 +1617,116 @@ function renderPXCard(){
     h('p',{class:'muted small',style:'margin:10px 0 0'},'عن التوقعات: لم أضف مواقع توقعات أسعار أو «توصيات محللين» لأنها غير موثوقة (تتضارب بشدة ولا تثبت دقتها). بدلاً منها يحسب التطبيق نطاقاً إحصائياً لحركة 7 أيام من تذبذب العملة الفعلي، ويقارن عائد العملة لأسبوع مع CoinGecko كفحص إضافي لصحة البيانات.'))}
 function setupPX(){setTimeout(()=>refreshPX(true),4000);setInterval(()=>{if(document.visibilityState==='visible')refreshPX(false)},60*1000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshPX(false)})}
 
+/* ============ تسجيل المبيعات في المحفظة ============ */
+const SALES={list:LS.get('mr.sales',[])};
+const saveSales=()=>LS.set('mr.sales',SALES.list);
+const PFS={open:null,qty:'',px:'',cash:true};
+function sellPanel(r){
+  const p=r.p,px=+PFS.px>0?+PFS.px:r.px,q=Math.min(+PFS.qty||0,p.qty),proceeds=q*px,pnl=(px-p.avg)*q;
+  const qIn=h('input',{type:'number',step:'any',min:'0',value:PFS.qty,placeholder:'الكمية المباعة',oninput:e=>{PFS.qty=e.target.value;upd()}});
+  const pIn=h('input',{type:'number',step:'any',min:'0',value:PFS.px,placeholder:'سعر البيع (الحالي '+fp(r.px)+')',oninput:e=>{PFS.px=e.target.value;upd()}});
+  const out=h('div',{class:'small',style:'margin-top:8px'});
+  const upd=()=>{const px2=+PFS.px>0?+PFS.px:r.px,q2=Math.min(+PFS.qty||0,p.qty);out.replaceChildren(q2>0?h('span',null,'الحصيلة ',h('b',{class:'mono'},usd(q2*px2)),' · ربح/خسارة محققة ',h('b',{class:'mono '+((px2-p.avg)*q2>=0?'up':'dn')},usd((px2-p.avg)*q2)),' · يتبقى ',h('b',{class:'mono'},qtyFmt(p.qty-q2)+' '+p.sym)):'اكتب الكمية أو اختر نسبة.')};
+  const pct=v=>h('button',{class:'btn sm',type:'button',onclick:()=>{PFS.qty=String(+(p.qty*v).toPrecision(8));qIn.value=PFS.qty;upd()}},Math.round(v*100)+'%');
+  const cb=h('input',{type:'checkbox',checked:PFS.cash?'':null,style:'width:18px;height:18px',onchange:e=>{PFS.cash=e.target.checked}});
+  const box=h('div',{class:'note',style:'margin-top:12px'},h('b',null,'سجّل بيع '+p.sym),
+    h('div',{class:'row',style:'margin-top:8px;gap:6px;flex-wrap:wrap'},pct(.25),pct(.5),pct(.75),pct(1)),
+    h('div',{class:'form',style:'margin-top:8px'},h('label',{class:'f'},'الكمية',qIn),h('label',{class:'f'},'سعر البيع (فارغ = السعر الحالي)',pIn)),
+    h('label',{class:'row',style:'gap:8px;margin-top:8px;cursor:pointer'},cb,h('span',{class:'small'},'أضف حصيلة البيع إلى رصيدي النقدي')),
+    out,
+    h('div',{class:'row',style:'margin-top:10px'},h('button',{class:'btn pri',type:'button',onclick:()=>{
+      const px2=+PFS.px>0?+PFS.px:r.px,q2=Math.min(+PFS.qty||0,p.qty);if(!(q2>0&&px2>0)){out.textContent='اكتب كمية صحيحة.';return}
+      const hd=S.pf.holds.find(x=>x.id===p.id);if(!hd)return;
+      SALES.list.push({id:uid(),t:Date.now(),sym:p.sym,qty:q2,px:px2,avg:hd.avg,pnl:(px2-hd.avg)*q2,proceeds:q2*px2});saveSales();
+      hd.qty-=q2;if(hd.qty<=1e-9)S.pf.holds=S.pf.holds.filter(x=>x.id!==p.id);
+      if(PFS.cash)S.pf.cash=(+S.pf.cash||0)+q2*px2;
+      PFS.open=null;PFS.qty='';PFS.px='';savePF();toast('تم تسجيل بيع '+qtyFmt(q2)+' '+p.sym+' بسعر '+fp(px2),'u');renderAll()}},'سجّل البيع'),
+      h('button',{class:'btn',type:'button',onclick:()=>{PFS.open=null;renderPortfolio()}},'إلغاء')));
+  upd();return box}
+function salesCard(){
+  const L=[...SALES.list].sort((a,b)=>b.t-a.t),tot=L.reduce((a,x)=>a+x.pnl,0);
+  return h('div',{class:'card'},h('div',{class:'row',style:'justify-content:space-between'},h('h2',null,'سجل مبيعاتي'),h('span',{class:'pill '+(tot>=0?'u':'d')},'ربح/خسارة محققة '+usd(tot))),
+    L.length?h('div',{class:'list',style:'margin-top:8px'},...L.map(x=>h('div',{class:'item'},h('div',null,h('b',null,'بيع '+qtyFmt(x.qty)+' '+x.sym),h('div',{class:'muted small'},fmtT(x.t,36e5)+' · بسعر '+fp(x.px)+' (متوسط شرائك '+fp(x.avg)+')')),h('div',{class:'row'},h('span',{class:'mono '+(x.pnl>=0?'up':'dn')},usd(x.pnl)),h('button',{class:'btn sm',onclick:()=>{SALES.list=SALES.list.filter(y=>y.id!==x.id);saveSales();renderPortfolio()}},'حذف'))))):h('p',{class:'muted small',style:'margin:6px 0 0'},'لا مبيعات مسجلة بعد. اضغط «بيع» على أي عملة في محفظتك لتسجيل بيع.'))}
+
+/* ============ التداول التجريبي ============ */
+const PT_FEE=.001,PT_SLIP=.0005;
+const PT=LS.get('mr.paper',null)||{start:20,cash:20,pos:[],hist:[],eq:[],t0:Date.now()};
+const savePT=()=>LS.set('mr.paper',PT);
+const ptPx=s=>lastPx(s);
+function ptEquity(){return PT.cash+PT.pos.reduce((a,p)=>a+p.qty*(ptPx(p.sym)||0),0)}
+function ptBuy(sym,usdAmt,o){o=o||{};
+  const px0=ptPx(sym);if(!(px0>0))return {ok:false,msg:'لا سعر متاح'};
+  const spend=Math.min(usdAmt,PT.cash);if(!(spend>=1))return {ok:false,msg:'الرصيد التجريبي لا يكفي (المتاح $'+fn(PT.cash,2)+')'};
+  const px=px0*(1+PT_SLIP),fee=spend*PT_FEE,qty=(spend-fee)/px;
+  let p=PT.pos.find(x=>x.sym===sym);
+  if(p){p.qty+=qty;p.cost+=spend;p.q0+=qty;if(o.stop)p.stop=o.stop;if(o.t1){p.t1=o.t1;p.t2=o.t2;p.t3=o.t3;p.d1=false;p.d2=false}}
+  else PT.pos.push({id:uid(),sym,qty,q0:qty,cost:spend,stop:o.stop||0,t1:o.t1||0,t2:o.t2||0,t3:o.t3||0,d1:false,d2:false,t:Date.now()});
+  PT.cash-=spend;PT.hist.push({id:uid(),t:Date.now(),sym,side:'buy',qty,px,usd:spend,fee,why:o.why||'شراء يدوي'});ptEq();savePT();return {ok:true,qty,px}}
+function ptSell(sym,qty,why){
+  const p=PT.pos.find(x=>x.sym===sym);if(!p)return {ok:false};qty=Math.min(qty,p.qty);if(!(qty>0))return {ok:false};
+  const px=ptPx(sym)*(1-PT_SLIP),gross=qty*px,fee=gross*PT_FEE,proceeds=gross-fee,part=p.cost*qty/p.qty,pnl=proceeds-part;
+  p.qty-=qty;p.cost-=part;PT.cash+=proceeds;PT.hist.push({id:uid(),t:Date.now(),sym,side:'sell',qty,px,usd:proceeds,fee,pnl,why:why||'بيع يدوي'});
+  if(p.qty<=1e-12)PT.pos=PT.pos.filter(x=>x!==p);ptEq();savePT();return {ok:true,pnl,px}}
+function ptEq(force){const last=PT.eq[PT.eq.length-1],now=Date.now();if(force||!last||now-last[0]>15*60*1000||PT.hist.length&&PT.hist[PT.hist.length-1].t>=now-1000){PT.eq.push([now,ptEquity()]);if(PT.eq.length>800)PT.eq=PT.eq.slice(-800)}}
+let PT_LAST=0;
+function ptTick(){
+  if(!PT.pos.length){if(Date.now()-PT_LAST>9e5){PT_LAST=Date.now();ptEq(true);savePT()}return}
+  let ch=false;
+  for(const p of [...PT.pos]){const px=ptPx(p.sym);if(!(px>0))continue;
+    if(p.stop&&px<=p.stop){const r=ptSell(p.sym,p.qty,'وقف الخسارة عند '+fp(p.stop));if(r.ok){ch=true;toast('تداول تجريبي: ضُرب وقف '+p.sym+' وبيعت الكمية ('+usd(r.pnl)+')','d')}continue}
+    if(p.t1&&!p.d1&&px>=p.t1){const r=ptSell(p.sym,Math.min(p.q0*.4,p.qty),'الهدف 1');p.d1=true;const avg=p.qty>0?p.cost/p.qty:0;if(avg&&p.stop<avg)p.stop=avg;ch=true;if(r.ok)toast('تداول تجريبي: الهدف 1 لـ '+p.sym+' ('+usd(r.pnl)+') ونُقل الوقف إلى التعادل','u');continue}
+    if(p.t2&&!p.d2&&px>=p.t2){const r=ptSell(p.sym,Math.min(p.q0*.3,p.qty),'الهدف 2');p.d2=true;ch=true;if(r.ok)toast('تداول تجريبي: الهدف 2 لـ '+p.sym+' ('+usd(r.pnl)+')','u');continue}
+    if(p.t3&&px>=p.t3){const r=ptSell(p.sym,p.qty,'الهدف 3');ch=true;if(r.ok)toast('تداول تجريبي: الهدف 3 لـ '+p.sym+' ('+usd(r.pnl)+')','u')}}
+  ptEq();if(ch){savePT();if(S.page==='paper')renderPaper()}}
+function ptStats(){
+  const S2=PT.hist.filter(x=>x.side==='sell'),w=S2.filter(x=>x.pnl>0),l=S2.filter(x=>x.pnl<=0);
+  const gw=w.reduce((a,x)=>a+x.pnl,0),gl=Math.abs(l.reduce((a,x)=>a+x.pnl,0));
+  let peak=-Infinity,dd=0;for(const [,e] of PT.eq){peak=Math.max(peak,e);dd=Math.max(dd,(peak-e)/peak)}
+  return {n:S2.length,win:S2.length?w.length/S2.length:NaN,avgW:w.length?gw/w.length:NaN,avgL:l.length?-gl/l.length:NaN,pf:gl>0?gw/gl:(gw>0?Infinity:NaN),dd,realized:S2.reduce((a,x)=>a+x.pnl,0),fees:PT.hist.reduce((a,x)=>a+(x.fee||0),0)}}
+const PTF={sym:'',amt:'',stop:'',t1:''};
+function renderPaper(){
+  const box=$('ptBody');if(!box)return;ptTick();
+  const eq=ptEquity(),pl=eq-PT.start,pct=PT.start?pl/PT.start*100:0,st=ptStats(),tile=(l,v,s,k)=>h('div',{class:'tile '+(k||'')},h('small',null,l),h('b',{class:'mono'},v),h('span',{class:'st muted'},s||''));
+  const kids=[];
+  kids.push(h('div',{class:'card'},h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},h('h2',null,'التداول التجريبي (بدون فلوس حقيقية)'),h('span',{class:'muted small'},'منذ '+fmtD(PT.t0))),
+    h('p',{class:'muted small',style:'margin:6px 0 10px'},'حساب افتراضي بأسعار السوق الحية. تجرب فيه توصيات البرنامج وتشوف ربحك وخسارتك قبل ما تدخل بمال حقيقي. الرسوم المحسوبة 0.1% للصفقة وانزلاق سعري 0.05%، والأوامر الحقيقية قد تختلف. الوقف والأهداف تُنفّذ تلقائياً طالما الصفحة مفتوحة.'),
+    h('div',{class:'tiles'},tile('قيمة الحساب',usd(eq),'من '+usd(PT.start),pl>=0?'u':'d'),tile('الربح / الخسارة',usd(pl),fpc(pct),pl>=0?'u':'d'),tile('النقد المتاح',usd(PT.cash),''),tile('ربح محقق',usd(st.realized),st.n+' عمليات بيع',st.realized>=0?'u':'d'),tile('نسبة الرابحة',isFinite(st.win)?Math.round(st.win*100)+'%':'—','متوسط ربح '+(isFinite(st.avgW)?usd(st.avgW):'—')+' · خسارة '+(isFinite(st.avgL)?usd(st.avgL):'—')),tile('عامل الربح',isFinite(st.pf)?(st.pf===Infinity?'∞':st.pf.toFixed(2)):'—','أكبر من 1 يعني الأرباح تغلب الخسائر'),tile('أقصى تراجع',(st.dd*100).toFixed(1)+'%','من أعلى قيمة للحساب',st.dd>.15?'d':''),tile('الرسوم المدفوعة',usd(st.fees),'')),
+    h('canvas',{id:'ptCv',style:'width:100%;height:150px;display:block;margin-top:12px;border-radius:8px'})));
+  // نموذج الشراء
+  const symSel=h('select',{onchange:e=>{PTF.sym=e.target.value}},...Object.keys(S.data).map(k=>h('option',{value:k,selected:k===(PTF.sym||S.sym)},k+' · '+S.data[k].name)));
+  const msg=h('div',{class:'small',style:'margin-top:8px'});
+  kids.push(h('div',{class:'card'},h('h2',null,'شراء تجريبي'),
+    h('div',{class:'form',style:'margin-top:8px'},h('label',{class:'f'},'العملة',symSel),h('label',{class:'f'},'المبلغ ($)',h('input',{type:'number',step:'any',min:'0',value:PTF.amt,placeholder:'مثلاً 10',oninput:e=>{PTF.amt=e.target.value}})),h('label',{class:'f'},'وقف الخسارة (اختياري)',h('input',{type:'number',step:'any',value:PTF.stop,oninput:e=>{PTF.stop=e.target.value}})),h('label',{class:'f'},'هدف البيع (اختياري)',h('input',{type:'number',step:'any',value:PTF.t1,oninput:e=>{PTF.t1=e.target.value}}))),
+    h('div',{class:'row',style:'margin-top:10px'},h('button',{class:'btn pri',type:'button',onclick:()=>{const sym=symSel.value,a=+PTF.amt;if(!(a>0)){msg.textContent='اكتب المبلغ.';return}const r=ptBuy(sym,a,{stop:+PTF.stop||0,t1:+PTF.t1||0,t2:0,t3:0,why:'شراء يدوي'});if(r.ok){PTF.amt='';PTF.stop='';PTF.t1='';toast('شراء تجريبي: '+qtyFmt(r.qty)+' '+sym+' بسعر '+fp(r.px),'u');renderPaper()}else msg.textContent=r.msg}},'اشترِ بسعر السوق'),
+      h('span',{class:'muted small'},'أسرع طريقة: من تبويب «★ توصيات» اضغط «جرّبها في التداول التجريبي» وتُنفَّذ بمبلغ ووقف وأهداف التوصية.')),msg));
+  // المراكز
+  kids.push(h('div',{class:'card'},h('h2',null,'مراكزي المفتوحة'),
+    PT.pos.length?h('div',{class:'list',style:'margin-top:8px'},...PT.pos.map(p=>{const px=ptPx(p.sym),val=p.qty*px,pnl=val-p.cost,avg=p.cost/p.qty;
+      return h('div',{class:'item',style:'align-items:flex-start;flex-wrap:wrap'},h('div',null,h('b',null,p.sym),' ',h('span',{class:'muted small'},qtyFmt(p.qty)+' بمتوسط '+fp(avg)+' · السعر '+fp(px)),h('div',{class:'small muted'},'وقف '+(p.stop?fp(p.stop):'—')+' · أهداف '+[p.t1,p.t2,p.t3].filter(Boolean).map(fp).join(' / ')||'—')),
+        h('div',{class:'row'},h('span',{class:'mono '+(pnl>=0?'up':'dn')},usd(pnl)+' ('+fpc(pnl/p.cost*100)+')'),h('button',{class:'btn sm',onclick:()=>{const r=ptSell(p.sym,p.qty*.5,'بيع نصف يدوي');if(r.ok){toast('بيع نصف '+p.sym+' ('+usd(r.pnl)+')',r.pnl>=0?'u':'d');renderPaper()}}},'بيع 50%'),h('button',{class:'btn sm',onclick:()=>{const r=ptSell(p.sym,p.qty,'بيع كامل يدوي');if(r.ok){toast('بيع '+p.sym+' ('+usd(r.pnl)+')',r.pnl>=0?'u':'d');renderPaper()}}},'بيع الكل')))})):h('p',{class:'muted small',style:'margin:6px 0 0'},'لا مراكز مفتوحة.')));
+  // السجل
+  const H=[...PT.hist].reverse().slice(0,60);
+  kids.push(h('div',{class:'card'},h('h2',null,'سجل الصفقات'),H.length?h('div',{style:'overflow-x:auto'},h('table',{style:'width:100%;font-size:13px;margin-top:8px'},h('thead',null,h('tr',null,...['الوقت','العملية','الكمية','السعر','القيمة','ربح/خسارة','السبب'].map(t=>h('th',{style:'text-align:start'},t)))),h('tbody',null,...H.map(x=>h('tr',null,h('td',null,h('span',{class:'mono'},fmtT(x.t,36e5))),h('td',null,h('span',{class:'pill '+(x.side==='buy'?'u':'d')},x.side==='buy'?'شراء':'بيع')+' '+x.sym),h('td',null,h('span',{class:'mono'},qtyFmt(x.qty))),h('td',null,h('span',{class:'mono'},fp(x.px))),h('td',null,h('span',{class:'mono'},usd(x.usd))),h('td',null,x.pnl!=null?h('span',{class:'mono '+(x.pnl>=0?'up':'dn')},usd(x.pnl)):'—'),h('td',{class:'small'},x.why)))))):h('p',{class:'muted small',style:'margin:6px 0 0'},'لا صفقات بعد.')));
+  // إعدادات
+  const sIn=h('input',{type:'number',step:'any',min:'1',value:PT.start});
+  kids.push(h('div',{class:'card'},h('h2',null,'إعداد الحساب'),h('div',{class:'row',style:'margin-top:8px;gap:10px;flex-wrap:wrap'},h('label',{class:'f'},'رأس المال التجريبي ($)',sIn),h('button',{class:'btn',type:'button',onclick:()=>{if(!confirm('سيُمسح الحساب التجريبي بكل صفقاته ويبدأ من جديد. متأكد؟'))return;const v=Math.max(1,+sIn.value||20);PT.start=v;PT.cash=v;PT.pos=[];PT.hist=[];PT.eq=[[Date.now(),v]];PT.t0=Date.now();savePT();renderPaper()}},'ابدأ حساباً جديداً'))));
+  kids.push(h('p',{class:'muted small'},'الأداء التجريبي لا يضمن الأداء الحقيقي: الأوامر الحقيقية فيها انزلاق وتأخير وسيولة أقل. انتظر عدة أسابيع وعدداً كافياً من الصفقات قبل أن تحكم على الاستراتيجية. هذا تحليل تعليمي وليس نصيحة مالية.'));
+  const a=document.activeElement;if(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)&&box.contains(a))return;
+  box.replaceChildren(...kids);
+  const cv=$('ptCv');if(cv){const W=cv.clientWidth||600,Hh=150,dpr=Math.min(2,devicePixelRatio||1);cv.width=W*dpr;cv.height=Hh*dpr;const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.fillStyle=COL.bg;g.fillRect(0,0,W,Hh);
+    const E=PT.eq.length>1?PT.eq:[[PT.t0,PT.start],[Date.now(),eq]];let mn=Math.min(PT.start,...E.map(x=>x[1])),mx=Math.max(PT.start,...E.map(x=>x[1]));const pd=(mx-mn)*.15||mx*.02;mn-=pd;mx+=pd;const t0=E[0][0],t1=E[E.length-1][0]||t0+1,X=t=>8+(t-t0)/((t1-t0)||1)*(W-70),Y=v=>8+(mx-v)/(mx-mn)*(Hh-16);
+    g.strokeStyle=COL.grid;g.setLineDash([4,4]);g.beginPath();g.moveTo(8,Y(PT.start));g.lineTo(W-62,Y(PT.start));g.stroke();g.setLineDash([]);g.fillStyle=COL.text;g.font='11px "IBM Plex Mono",monospace';g.textBaseline='middle';g.fillText(usd(PT.start),W-58,Y(PT.start));
+    g.beginPath();g.strokeStyle=eq>=PT.start?COL.up:COL.dn;g.lineWidth=2;E.forEach((x,i)=>{const px=X(x[0]),py=Y(x[1]);i?g.lineTo(px,py):g.moveTo(px,py)});g.lineTo(X(Date.now()>t1?Date.now():t1),Y(eq));g.stroke();g.fillStyle=g.strokeStyle;g.fillText(usd(eq),W-58,Y(eq)+(eq>=PT.start?-10:10))}}
+
 /* ============ التوجيه والتشغيل ============ */
 function fillAssets(){$('nAsset').replaceChildren(h('option',{value:'ALL'},'كل العملات'),...Object.keys(S.data).map(k=>h('option',{value:k},k)))}
 function renderAll(){
   renderHeader();fillAssets();
   const p=S.page;
-  if(p==='candles')renderCandles();else if(p==='overview')renderOverview();else if(p==='whales')renderWhales();else if(p==='news')renderNews();else if(p==='advice')renderAdvice();else if(p==='portfolio')renderPortfolio();else if(p==='mycharts')renderMyCharts();else if(p==='recs')renderRecs();else if(p==='data')renderData();
+  if(p==='candles')renderCandles();else if(p==='overview')renderOverview();else if(p==='whales')renderWhales();else if(p==='news')renderNews();else if(p==='advice')renderAdvice();else if(p==='portfolio')renderPortfolio();else if(p==='mycharts')renderMyCharts();else if(p==='recs')renderRecs();else if(p==='paper')renderPaper();else if(p==='data')renderData();
   applyAI()}
 function route(){
-  const p=(location.hash||'#candles').slice(1),ok=['candles','recs','portfolio','mycharts','overview','whales','news','image','advice','data'];S.page=ok.includes(p)?p:'candles';
+  const p=(location.hash||'#candles').slice(1),ok=['candles','recs','paper','portfolio','mycharts','overview','whales','news','image','advice','data'];S.page=ok.includes(p)?p:'candles';
   document.querySelectorAll('.page').forEach(e=>e.classList.toggle('on',e.id==='p-'+S.page));
   document.querySelectorAll('#nav a').forEach(a=>{if(a.dataset.p===S.page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
   renderAll()}
