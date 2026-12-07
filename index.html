@@ -1148,8 +1148,8 @@ async function notifToggle(){
   try{new Notification('مرصد العملات',{body:'الإشعارات شغالة ✅ هتوصلك التوصيات الجديدة وتنبيهات الأخبار والأهداف.',dir:'rtl'})}catch(e){}
   notifBeep();toast('الإشعارات شغالة. تنبيه: بتوصل طول ما الموقع مفتوح (حتى لو في تاب تاني).')}
 setTimeout(notifBell,0);
-function toast(msg,kind){let c=$('toasts');if(!c){c=h('div',{id:'toasts',class:'toasts'});document.body.append(c)}
-  const t=h('div',{class:'toast '+(kind||'')},msg,h('button',{class:'btn sm',onclick:()=>t.remove()},'إغلاق'));c.append(t);notifOut(msg,kind);setTimeout(()=>t.remove(),20000);try{navigator.vibrate&&navigator.vibrate(200)}catch(e){}}
+function toast(msg,kind,imp){let c=$('toasts');if(!c){c=h('div',{id:'toasts',class:'toasts'});document.body.append(c)}
+  const t=h('div',{class:'toast '+(kind||'')},msg,h('button',{class:'btn sm',onclick:()=>t.remove()},'إغلاق'));c.append(t);if(imp)notifOut(msg,kind);setTimeout(()=>t.remove(),20000);try{navigator.vibrate&&navigator.vibrate(200)}catch(e){}}
 const LW={};
 function watchSignals(){try{const syms=new Set([S.sym,...S.pf.holds.map(x=>x.sym)]);for(const k of syms){if(!S.data[k])continue;const R=recommend(getA(k,S.f)),prev=LW[k];LW[k]=R.label;
   if(prev&&prev!==R.label){const held=S.pf.holds.some(x=>x.sym===k);toast((held?'عملة في محفظتك: ':'')+k+' تغيّرت توصيتها من «'+prev+'» إلى «'+R.label+'» ('+sn(R.score)+')',R.score>=15?'u':R.score<=-15?'d':'')}}}catch(e){}}
@@ -1410,7 +1410,7 @@ async function refreshNews(){
     auto=[...auto,...fresh].filter(e=>(Date.now()-(e.t||evMs(e)))<14*864e5).sort((a,b)=>(a.t||evMs(a))-(b.t||evMs(b))).slice(-80);
     S.events=[...manual,...auto];LS.set('mr.events',S.events);NW.added=fresh.length;
     const held=new Set(S.pf.holds.map(x=>x.sym));let shown=0;
-    for(const e of fresh.slice().reverse()){if(shown>=3)break;if(e.str<3||Date.now()-e.t>6*36e5)continue;if(e.asset!=='ALL'&&!held.has(e.asset))continue;shown++;toast((e.dir>0?'خبر إيجابي':'خبر سلبي')+' ('+(e.asset==='ALL'?'السوق':e.asset)+'): '+e.title,e.dir>0?'u':'d')}
+    for(const e of fresh.slice().reverse()){if(shown>=3)break;if(e.str<3||Date.now()-e.t>6*36e5)continue;if(e.asset!=='ALL'&&!held.has(e.asset))continue;shown++;toast((e.dir>0?'خبر إيجابي':'خبر سلبي')+' ('+(e.asset==='ALL'?'السوق':e.asset)+'): '+e.title,e.dir>0?'u':'d',e.dir<0&&e.asset!=='ALL'?1:0)}
   }catch(e){NW.ok=false;NW.err=(e&&e.message)||String(e)}
   NW.busy=false;
   try{const r=await fetch('https://api.alternative.me/fng/?limit=2',{cache:'no-store'});const j=await r.json();if(j&&j.data&&j.data[0]){NW.fng={v:+j.data[0].value,cls:j.data[0].value_classification,prev:j.data[1]?+j.data[1].value:null};NW.fngAt=Date.now()}}catch(e){}
@@ -1590,9 +1590,19 @@ function renderRecs(){
   recAlerts(B)}
 function recAlerts(B){
   const cur=new Set(B.buys.filter(b=>b.conv>=45&&b.conf!=='منخفضة').map(b=>b.sym));
-  if(RC.prev&&!RC.first){for(const s of cur)if(!RC.prev.has(s)){const b=B.buys.find(x=>x.sym===s);toast('فرصة شراء جديدة: '+s+' بقيمة $'+fn(b.amt||0,0)+' · وقف $'+fp(b.stop)+' · هدف $'+fp(b.t1),'u')}}
+  if(RC.prev&&!RC.first){for(const s of cur)if(!RC.prev.has(s)){const b=B.buys.find(x=>x.sym===s);toast('فرصة شراء جديدة: '+s+' بقيمة $'+fn(b.amt||0,0)+' · وقف $'+fp(b.stop)+' · هدف $'+fp(b.t1),'u',1)}}
+  const sc=new Set(B.sells.map(x=>x.o.sym));
+  if(RC.prevS&&!RC.first0){for(const s of sc)if(!RC.prevS.has(s)){const x=B.sells.find(y=>y.o.sym===s);toast('توصية بيع: '+s+' — بيع '+x.pct+'% (~'+qtyFmt(x.qty)+' '+s+')'+(x.why&&x.why[0]?' · '+x.why[0]:''),'d',1)}}
+  RC.prevS=sc;RC.first0=true;
   RC.prev=cur;RC.first=false}
-function recScan(){try{recAlerts(buildRecs())}catch(e){}}
+const DG={};
+function dangerScan(){try{
+  const now=Date.now(),warn=(k,msg)=>{if(DG[k]&&now-DG[k]<6*36e5)return;DG[k]=now;toast('⚠ خطر: '+msg,'d',1)};
+  for(const p of S.pf.holds){if(!S.data[p.sym])continue;const r=retOver(p.sym,24);if(isFinite(r)&&r<=-.08)warn('d'+p.sym,p.sym+' نازلة '+(r*100).toFixed(1)+'% خلال 24 ساعة (في محفظتك)');
+    const A=readChart(p.sym,(tfOptions(p.sym).find(o=>o.f===4)||tfOptions(p.sym)[0]).f);if(A&&A.bos<0&&A.struct==='down'&&A.cs<=-25)warn('s'+p.sym,p.sym+' انكسار هيكلي هابط في الشارت')}
+  if(S.data.BTC){const r=retOver('BTC',24);if(isFinite(r)&&r<=-.06)warn('btc','البيتكوين نازل '+(r*100).toFixed(1)+'% خلال 24 ساعة، السوق كله تحت ضغط')}
+  const ps=pxSummary();if(ps&&ps.bad>0)warn('px','فرق كبير في سعر '+ps.bad+' عملة بين المصادر، لا تنفّذ قبل التحقق')}catch(e){}}
+function recScan(){try{recAlerts(buildRecs())}catch(e){}dangerScan()}
 
 /* ============ مصادر أسعار إضافية للتحقق ============ */
 const CGID={BTC:'bitcoin',ETH:'ethereum',SOL:'solana',BNB:'binancecoin',XRP:'ripple',DOGE:'dogecoin',NEAR:'near',ADA:'cardano',AVAX:'avalanche-2',LINK:'chainlink',DOT:'polkadot',LTC:'litecoin',TRX:'tron',SUI:'sui',TON:'the-open-network',APT:'aptos',XLM:'stellar',ATOM:'cosmos',BCH:'bitcoin-cash',UNI:'uniswap'};
@@ -1695,10 +1705,10 @@ function ptTick(){
   if(!PT.pos.length){if(Date.now()-PT_LAST>9e5){PT_LAST=Date.now();ptEq(true);savePT()}return}
   let ch=false;
   for(const p of [...PT.pos]){const px=ptPx(p.sym);if(!(px>0))continue;
-    if(p.stop&&px<=p.stop){const r=ptSell(p.sym,p.qty,'وقف الخسارة عند '+fp(p.stop));if(r.ok){ch=true;toast('تداول تجريبي: ضُرب وقف '+p.sym+' وبيعت الكمية ('+usd(r.pnl)+')','d')}continue}
-    if(p.t1&&!p.d1&&px>=p.t1){const r=ptSell(p.sym,Math.min(p.q0*.4,p.qty),'الهدف 1');p.d1=true;const avg=p.qty>0?p.cost/p.qty:0;if(avg&&p.stop<avg)p.stop=avg;ch=true;if(r.ok)toast('تداول تجريبي: الهدف 1 لـ '+p.sym+' ('+usd(r.pnl)+') ونُقل الوقف إلى التعادل','u');continue}
-    if(p.t2&&!p.d2&&px>=p.t2){const r=ptSell(p.sym,Math.min(p.q0*.3,p.qty),'الهدف 2');p.d2=true;ch=true;if(r.ok)toast('تداول تجريبي: الهدف 2 لـ '+p.sym+' ('+usd(r.pnl)+')','u');continue}
-    if(p.t3&&px>=p.t3){const r=ptSell(p.sym,p.qty,'الهدف 3');ch=true;if(r.ok)toast('تداول تجريبي: الهدف 3 لـ '+p.sym+' ('+usd(r.pnl)+')','u')}}
+    if(p.stop&&px<=p.stop){const r=ptSell(p.sym,p.qty,'وقف الخسارة عند '+fp(p.stop));if(r.ok){ch=true;toast('تداول تجريبي: ضُرب وقف '+p.sym+' وبيعت الكمية ('+usd(r.pnl)+')','d',1)}continue}
+    if(p.t1&&!p.d1&&px>=p.t1){const r=ptSell(p.sym,Math.min(p.q0*.4,p.qty),'الهدف 1');p.d1=true;const avg=p.qty>0?p.cost/p.qty:0;if(avg&&p.stop<avg)p.stop=avg;ch=true;if(r.ok)toast('تداول تجريبي: الهدف 1 لـ '+p.sym+' ('+usd(r.pnl)+') ونُقل الوقف إلى التعادل','u',1);continue}
+    if(p.t2&&!p.d2&&px>=p.t2){const r=ptSell(p.sym,Math.min(p.q0*.3,p.qty),'الهدف 2');p.d2=true;ch=true;if(r.ok)toast('تداول تجريبي: الهدف 2 لـ '+p.sym+' ('+usd(r.pnl)+')','u',1);continue}
+    if(p.t3&&px>=p.t3){const r=ptSell(p.sym,p.qty,'الهدف 3');ch=true;if(r.ok)toast('تداول تجريبي: الهدف 3 لـ '+p.sym+' ('+usd(r.pnl)+')','u',1)}}
   ptEq();if(ch){savePT();if(S.page==='paper')renderPaper()}}
 function ptStats(){
   const S2=PT.hist.filter(x=>x.side==='sell'),w=S2.filter(x=>x.pnl>0),l=S2.filter(x=>x.pnl<=0);
