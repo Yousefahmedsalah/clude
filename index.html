@@ -143,7 +143,7 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
     <label class="f" style="flex-direction:row;align-items:center;gap:8px">العملة <select id="sym" aria-label="العملة"></select></label>
     <div class="seg" id="tfseg" role="group" aria-label="الإطار الزمني"></div>
     <span id="demoBadge" class="badge"></span>
-    <span id="autoStamp" class="muted small"></span> <span id="pxStamp" class="small"></span>
+    <span id="autoStamp" class="muted small"></span> <span id="pxStamp" class="small"></span> <button id="bellBtn" class="btn sm" onclick="notifToggle()" title="إشعارات">🔕</button>
     <select id="srcSel" aria-label="مصدر الأسعار"><option value="auto">المصدر: تلقائي (Binance ثم Bybit)</option><option value="binance">المصدر: Binance</option><option value="bybit">المصدر: Bybit</option></select>
   </div>
 </div></header>
@@ -1126,8 +1126,30 @@ function execNode(sym,A,R,P){
     box.append(ul)}
   for(const l of X.lines)box.append(h('p',{class:'small',style:'margin:8px 0 0'},l));
   return box}
+const NF={on:false,n:0,base:document.title};
+try{NF.on=localStorage.getItem('mr.notif')==='1'&&typeof Notification!=='undefined'&&Notification.permission==='granted'}catch(e){}
+function notifBell(){const b=$('bellBtn');if(b){b.textContent=NF.on?'🔔':'🔕';b.title=NF.on?'الإشعارات شغالة (اضغط للإيقاف)':'تفعيل الإشعارات'}}
+function notifBeep(){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const x=new C(),o=x.createOscillator(),g=x.createGain();o.frequency.value=880;g.gain.value=.08;o.connect(g);g.connect(x.destination);o.start();o.stop(x.currentTime+.18);setTimeout(()=>x.close(),500)}catch(e){}}
+function notifOut(msg,kind){
+  if(!NF.on)return;
+  const txt=String(msg&&msg.textContent!==undefined?msg.textContent:msg).slice(0,200);
+  notifBeep();
+  if(document.hidden){NF.n++;document.title='('+NF.n+') '+NF.base;
+    try{const n=new Notification('مرصد العملات',{body:txt,tag:'mr-'+(kind||'i'),dir:'rtl',lang:'ar'});n.onclick=()=>{try{window.focus()}catch(e){}n.close()}}catch(e){
+      try{navigator.serviceWorker&&navigator.serviceWorker.getRegistration().then(r=>r&&r.showNotification('مرصد العملات',{body:txt}))}catch(e2){}}}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){NF.n=0;document.title=NF.base}});
+async function notifToggle(){
+  if(typeof Notification==='undefined'){toast('المتصفح ده مش بيدعم الإشعارات. على الآيفون ضيف الموقع للشاشة الرئيسية (Add to Home Screen) وافتحه منها.','warn');return}
+  if(NF.on){NF.on=false;try{localStorage.setItem('mr.notif','0')}catch(e){}notifBell();toast('اتقفلت الإشعارات');return}
+  let p=Notification.permission;
+  if(p==='default'){try{p=await Notification.requestPermission()}catch(e){}}
+  if(p!=='granted'){toast('الإذن مش مفعّل. فعّله من إعدادات المتصفح للموقع ده.','warn');return}
+  NF.on=true;try{localStorage.setItem('mr.notif','1')}catch(e){}notifBell();
+  try{new Notification('مرصد العملات',{body:'الإشعارات شغالة ✅ هتوصلك التوصيات الجديدة وتنبيهات الأخبار والأهداف.',dir:'rtl'})}catch(e){}
+  notifBeep();toast('الإشعارات شغالة. تنبيه: بتوصل طول ما الموقع مفتوح (حتى لو في تاب تاني).')}
+setTimeout(notifBell,0);
 function toast(msg,kind){let c=$('toasts');if(!c){c=h('div',{id:'toasts',class:'toasts'});document.body.append(c)}
-  const t=h('div',{class:'toast '+(kind||'')},msg,h('button',{class:'btn sm',onclick:()=>t.remove()},'إغلاق'));c.append(t);setTimeout(()=>t.remove(),20000);try{navigator.vibrate&&navigator.vibrate(200)}catch(e){}}
+  const t=h('div',{class:'toast '+(kind||'')},msg,h('button',{class:'btn sm',onclick:()=>t.remove()},'إغلاق'));c.append(t);notifOut(msg,kind);setTimeout(()=>t.remove(),20000);try{navigator.vibrate&&navigator.vibrate(200)}catch(e){}}
 const LW={};
 function watchSignals(){try{const syms=new Set([S.sym,...S.pf.holds.map(x=>x.sym)]);for(const k of syms){if(!S.data[k])continue;const R=recommend(getA(k,S.f)),prev=LW[k];LW[k]=R.label;
   if(prev&&prev!==R.label){const held=S.pf.holds.some(x=>x.sym===k);toast((held?'عملة في محفظتك: ':'')+k+' تغيّرت توصيتها من «'+prev+'» إلى «'+R.label+'» ('+sn(R.score)+')',R.score>=15?'u':R.score<=-15?'d':'')}}}catch(e){}}
