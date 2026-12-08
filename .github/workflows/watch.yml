@@ -2,6 +2,8 @@ name: watch
 on:
   schedule: [{cron: '7,22,37,52 * * * *'}]
   workflow_dispatch:
+    inputs:
+      test: {description: 'send a test notification', default: '0'}
 permissions:
   contents: read
 jobs:
@@ -20,4 +22,5 @@ jobs:
       - run: npm i --no-save playwright && npx playwright install --with-deps chromium
       - run: node tools/watch.js
         env:
+          TEST: ${{ github.event.inputs.test }}
           NTFY_TOPIC: mr-9dc1b104f679b7dd821988b4

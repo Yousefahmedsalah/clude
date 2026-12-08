@@ -4,6 +4,7 @@ const TOPIC=process.env.NTFY_TOPIC,STATE='state/seen.json';
 const seen=fs.existsSync(STATE)?JSON.parse(fs.readFileSync(STATE,'utf8')):{};
 const srv=http.createServer((q,r)=>{const f='.'+(q.url.split('?')[0]==='/'?'/index.html':q.url.split('?')[0]);
   fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);r.end();return}r.writeHead(200,{'content-type':f.endsWith('.json')?'application/json':'text/html; charset=utf-8'});r.end(d)})}).listen(8124);
+if(process.env.TEST==='1'){(async()=>{const r=await fetch('https://ntfy.sh/'+TOPIC,{method:'POST',body:'اختبار: الاشتراك شغال ✅',headers:{Title:'Crypto Observatory',Priority:'4'}});console.log('test sent',r.status);srv.close();process.exit(r.ok?0:1)})();}else
 (async()=>{const b=await chromium.launch();const p=await b.newPage();
   await p.goto('http://localhost:8124/index.html');
   await p.waitForFunction(()=>Object.values(S.data).filter(d=>d.src==='live').length>=5,null,{timeout:90000}).catch(()=>{});
