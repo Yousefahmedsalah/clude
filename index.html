@@ -308,7 +308,7 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
   </div>
   <div class="card"><details><summary style="cursor:pointer;color:var(--mut)">نقل المحفظة بين النسخ (نسخ ولصق)</summary>
       <p class="muted small" style="margin:8px 0">محفظتك تُحفظ داخل كل نسخة على حدة (الرابط داخل Claude وموقع github.io). انسخ بياناتها من نسخة والصقها في الأخرى.</p>
-      <div class="row"><button class="btn" id="pfExport" type="button">انسخ بيانات محفظتي</button></div>
+      <div class="row"><button class="btn" id="pfExport" type="button">انسخ بيانات محفظتي</button> <button class="btn" id="pfAlertCfg" type="button">انسخ إعدادات تنبيهات الجوال</button></div>
       <textarea id="pfImpText" rows="3" style="margin-top:8px" placeholder="الصق بيانات المحفظة هنا"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn" id="pfImport" type="button">استورد</button><span class="small" id="pfImpMsg"></span></div>
   </details></div>
@@ -1157,6 +1157,8 @@ function watchSignals(){try{const syms=new Set([S.sym,...S.pf.holds.map(x=>x.sym
 /* ============ نقل المحفظة ============ */
 function setupChat(){
   $('pfExport').onclick=async()=>{const t=JSON.stringify(S.pf);try{await navigator.clipboard.writeText(t);$('pfExport').textContent='تم النسخ'}catch(e){$('pfImpText').value=t;$('pfExport').textContent='انسخ النص من الخانة أسفله'}setTimeout(()=>$('pfExport').textContent='انسخ بيانات محفظتي',2500)};
+  $('pfAlertCfg').onclick=async()=>{const P=pfAnalyze(),n=x=>+(+x).toPrecision(6);const j={cash:+S.pf.cash||0,holds:P.rows.map(r=>({sym:r.p.sym,qty:r.p.qty,avg:n(r.p.avg),stop:n(r.stop),t1:n(r.tp1),t2:n(r.tp2)}))},t=JSON.stringify(j);
+    try{await navigator.clipboard.writeText(t);$('pfAlertCfg').textContent='تم النسخ'}catch(e){$('pfImpText').value=t;$('pfAlertCfg').textContent='انسخ النص من الخانة أسفله'}setTimeout(()=>$('pfAlertCfg').textContent='انسخ إعدادات تنبيهات الجوال',2500)};
   $('pfImport').onclick=()=>{const m=$('pfImpMsg');try{const j=JSON.parse($('pfImpText').value);if(!j||!Array.isArray(j.holds))throw new Error('صيغة غير صحيحة');
     const holds=j.holds.filter(x=>S.data[x.sym]&&+x.qty>0&&+x.avg>0).map(x=>({id:uid(),sym:x.sym,qty:+x.qty,avg:+x.avg}));S.pf={cash:Math.max(0,+j.cash||0),holds};savePF();renderAll();m.className='small up';m.textContent='تم استيراد '+holds.length+' عملة'}catch(e){m.className='small dn';m.textContent='تعذّر الاستيراد: '+e.message}};
 }
@@ -1601,7 +1603,7 @@ function recAlerts(B){
   const cur=new Set(B.buys.filter(b=>b.conv>=45&&b.conf!=='منخفضة').map(b=>b.sym));
   if(RC.prev&&!RC.first){for(const s of cur)if(!RC.prev.has(s)){const b=B.buys.find(x=>x.sym===s);toast('فرصة شراء جديدة: '+s+' بقيمة $'+fn(b.amt||0,0)+' · وقف $'+fp(b.stop)+' · هدف $'+fp(b.t1),'u',1)}}
   const sc=new Set(B.sells.map(x=>x.o.sym));
-  if(RC.prevS&&!RC.first0){for(const s of sc)if(!RC.prevS.has(s)){const x=B.sells.find(y=>y.o.sym===s);toast('توصية بيع: '+s+' — بيع '+x.pct+'% (~'+qtyFmt(x.qty)+' '+s+')'+(x.why&&x.why[0]?' · '+x.why[0]:''),'d',1)}}
+  if(RC.prevS&&!RC.first0){for(const s of sc)if(!RC.prevS.has(s)){const x=B.sells.find(y=>y.o.sym===s);toast('توصية بيع: '+s+' — بيع '+Math.round(x.pct)+'% (~'+qtyFmt(x.qty)+' '+s+')'+(x.why&&x.why[0]?' · '+x.why[0]:''),'d',1)}}
   RC.prevS=sc;RC.first0=true;
   RC.prev=cur;RC.first=false}
 const DG={};

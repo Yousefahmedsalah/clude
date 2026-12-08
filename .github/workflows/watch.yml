@@ -22,5 +22,6 @@ jobs:
       - run: npm i --no-save playwright && npx playwright install --with-deps chromium
       - run: node tools/watch.js
         env:
+          PORTFOLIO_JSON: ${{ secrets.PORTFOLIO_JSON }}
           TEST: ${{ github.event.inputs.test }}
           NTFY_TOPIC: mr-9dc1b104f679b7dd821988b4

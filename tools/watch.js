@@ -9,17 +9,25 @@ if(process.env.TEST==='1'){(async()=>{const r=await fetch('https://ntfy.sh/'+TOP
   await p.goto('http://localhost:8124/index.html');
   await p.waitForFunction(()=>Object.values(S.data).filter(d=>d.src==='live').length>=5,null,{timeout:90000}).catch(()=>{});
   await p.waitForTimeout(8000);
-  const PF=fs.existsSync('alerts-portfolio.json')?JSON.parse(fs.readFileSync('alerts-portfolio.json','utf8')):null;
-  const out=await p.evaluate(PF=>{if(PF&&Array.isArray(PF.holds))S.pf={cash:+PF.cash||0,holds:PF.holds.map((h,i)=>({id:'w'+i,sym:h.sym,qty:+h.qty,avg:+h.avg}))};
-    const B=buildRecs();const r=[];
-    for(const x of B.sells)r.push({k:'sell:'+x.o.sym,t:'توصية بيع: '+x.o.sym+' (بيع '+x.pct+'%). افتح الموقع للتفاصيل.',pri:4});
+  let PF=null;try{PF=process.env.PORTFOLIO_JSON?JSON.parse(process.env.PORTFOLIO_JSON):null}catch(e){console.log('PORTFOLIO_JSON invalid')}
+  const out=await p.evaluate(PF=>{const r=[];if(PF&&Array.isArray(PF.holds))S.pf={cash:+PF.cash||0,holds:PF.holds.map((h,i)=>({id:'w'+i,sym:h.sym,qty:+h.qty,avg:+h.avg}))};
+    if(S.pf.holds.length){const P=pfAnalyze(),ov={};for(const h of (PF&&PF.holds)||[])ov[h.sym]=h;
+      for(const q of P.rows){const o=ov[q.p.sym]||{},px=q.px,sym=q.p.sym,stop=+o.stop||q.stop,tg=[['الهدف 1',+o.t1||q.tp1],['الهدف 2',+o.t2||q.tp2]];
+        if(px<=stop)r.push({k:'hitstop:'+sym,t:'وصلت وقف الخسارة: '+sym+' عند '+fp(px)+' (الوقف '+fp(stop)+'). راجع أوامرك الآن.',pri:5,ttl:12});
+        else if(px<=stop*1.015)r.push({k:'nearstop:'+sym,t:'قربت من وقف الخسارة: '+sym+' عند '+fp(px)+' والوقف '+fp(stop)+'.',pri:5});
+        for(const [n,v] of tg){if(!(v>0))continue;
+          if(px>=v)r.push({k:'hit'+n+':'+sym,t:'وصلت '+n+': '+sym+' عند '+fp(px)+' (الهدف '+fp(v)+'). فكّر بجني الربح.',pri:5,ttl:12});
+          else if(px>=v*.985)r.push({k:'near'+n+':'+sym,t:'قربت من '+n+': '+sym+' عند '+fp(px)+' والهدف '+fp(v)+'.',pri:4})}}}
+    const B=buildRecs();
+    for(const x of B.sells)r.push({k:'sell:'+x.o.sym,t:'توصية بيع: '+x.o.sym+' (بيع '+Math.round(x.pct)+'%). افتح الموقع للتفاصيل.',pri:4});
     for(const h of S.pf.holds){const d=retOver(h.sym,24);if(isFinite(d)&&d<=-.08)r.push({k:'drop:'+h.sym,t:'تحذير: '+h.sym+' نازلة '+(d*100).toFixed(1)+'% خلال 24 ساعة.',pri:5})}
     for(const x of B.buys)if(x.conv>=45&&x.conf!=='منخفضة')r.push({k:'buy:'+x.sym,t:'فرصة شراء: '+x.sym+' (قوة '+x.conv+'). افتح الموقع للتفاصيل.',pri:4});
+    const dn=Object.keys(S.data).filter(k=>retOver(k,24)<=-.05).length,tot=Object.keys(S.data).length;if(dn>=tot*.6)r.push({k:'breadth',t:'نزول قوي في السوق: '+dn+' من '+tot+' عملة نازلة 5% أو أكثر خلال 24 ساعة.',pri:5});
     const bt=retOver('BTC',24);if(isFinite(bt)&&bt<=-.06)r.push({k:'btc',t:'تحذير: البيتكوين نازل '+(bt*100).toFixed(1)+'% خلال 24 ساعة.',pri:5});
     const live=Object.values(S.data).filter(d=>d.src==='live').length;return {r,live}},PF);
   console.log('live coins',out.live,'alerts',out.r.length);
   const now=Date.now();
-  for(const a of out.r){if(seen[a.k]&&now-seen[a.k]<6*36e5)continue;seen[a.k]=now;
+  for(const a of out.r){if(seen[a.k]&&now-seen[a.k]<(a.ttl||6)*36e5)continue;seen[a.k]=now;
     if(TOPIC){await fetch('https://ntfy.sh/'+TOPIC,{method:'POST',body:a.t,headers:{Title:'Crypto Observatory',Priority:String(a.pri),Tags:'chart_with_upwards_trend'}});console.log('sent',a.k)}else console.log('would send',a.t)}
   fs.mkdirSync('state',{recursive:true});fs.writeFileSync(STATE,JSON.stringify(seen));
   await b.close();srv.close()})().catch(e=>{console.error(e);process.exit(1)});
