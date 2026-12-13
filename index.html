@@ -696,6 +696,8 @@ function renderCandles(){
     h('dl',{class:'kv'},h('dt',null,'النقاط'),h('dd',null,h('span',{class:'mono'},(R.score>0?'+':'')+R.score.toFixed(0)+' / 100')),
       h('dt',null,'توافق المؤشرات'),h('dd',null,Math.round(R.agree*100)+'%'),
       h('dt',null,'التذبذب (ATR)'),h('dd',null,h('span',{class:'mono'},fn(R.atr/c.c*100,2)+'%'))));
+  if(R.dir>0){try{const o=mkCand(S.sym,(S.pf.holds.some(x=>x.sym===S.sym)?pfAnalyze().rows.find(r=>r.p.sym===S.sym):null)),F=o?buyGate(o):[];
+    rc.append(F.length?h('div',{class:'note',style:'margin-top:10px'},h('b',null,'ليست ضمن ★ توصيات الشراء الآن'),h('div',{class:'small muted',style:'margin:4px 0'},'هذه توصية فنية على الإطار الحالي فقط. صفحة التوصيات أشد: تطلب تأكيداً من الاتجاه اليومي والشارت وعدم مطاردة الصعود. الأسباب:'),h('ul',{style:'margin:0;padding-inline-start:20px'},...F.map(t=>h('li',{class:'small'},t)))):h('div',{class:'note',style:'margin-top:10px'},'✓ مكتملة شروط ★ توصيات: تظهر هناك مع المبلغ والوقف والأهداف.'))}catch(e){}}
   rc.append(h('div',{class:'hr'}));
   if(R.plan){const P=R.plan,rr=x=>Math.abs(x-P.entry)/P.r;
     rc.append(h('h3',null,'خطة شراء مقترحة'),
@@ -1460,19 +1462,37 @@ function setupNewsAuto(){
 /* ============ مركز التوصيات: ماذا أفعل الآن ============ */
 const RC={prev:null,first:true};
 function recEvents(sym){const now=Date.now();return S.events.filter(e=>(e.asset==='ALL'||e.asset===sym)).map(e=>{const age=(now-(e.t||evMs(e)))/dayMs;return {e,age,w:Math.abs(+e.dir)*(+e.str)*Math.pow(.5,Math.max(0,age)/5)}}).filter(x=>x.age>=-.5&&x.age<=5&&+x.e.dir!==0).sort((a,b)=>b.w-a.w).slice(0,2).map(x=>x.e)}
-function buildRecs(){
-  const LM=limits(),P=pfAnalyze(),cash=+S.pf.cash||0,hyp=!(P.total>0),capital=P.total>0?P.total:1000;
-  const held=new Map(P.rows.map(r=>[r.p.sym,r])),cands=[];
-  for(const sym of Object.keys(S.data)){
-    const d=S.data[sym];if(!d||!d.base||d.base.length<120)continue;
+function mkCand(sym,row){
+    const d=S.data[sym];if(!d||!d.base||d.base.length<120)return null;
     const opts=tfOptions(sym);const f=(opts.find(o=>o.f===4)||opts[0]).f;
-    let K;try{K=readChart(sym,f)}catch(e){continue}
+    let K;try{K=readChart(sym,f)}catch(e){return null}
     const R=K.R,NS=R.NS,WS=R.WS,c=K.c,atr=K.atr;
     const conv=clamp(Math.round(.4*R.score+.35*K.cs+.15*K.conf*100+.1*clamp((NS.s+WS.s)*12.5,-50,50)),-100,100);
     const ev=[[R.score>15,'المؤشرات الفنية'],[K.cs>15,'قراءة الشارت'],[K.conf>.3,'توافق الأطر الزمنية'],[NS.s>.3,'الأخبار'],[WS.s>.3,'الحيتان'],[K.struct==='up','بنية القمم والقيعان'],[K.vr>.52,'تدفق الحجم'],[isFinite(K.adx)&&K.adx>=25&&K.pdi>K.mdi,'قوة الاتجاه']];
     const pos=ev.filter(x=>x[0]).length;let conf=pos>=6?'عالية':pos>=4?'متوسطة':'منخفضة';
     if((K.div&&K.div.t==='bear')||NS.s<-.6){if(conf==='عالية')conf='متوسطة'}
-    cands.push({sym,d,K,R,NS,WS,c,atr,conv,pos,tot:ev.length,conf,row:held.get(sym)||null,ev,f})}
+    return {sym,d,K,R,NS,WS,c,atr,conv,pos,tot:ev.length,conf,row:row||null,ev,f}}
+function buyGate(o,LM){
+  LM=LM||limits();const {K,R,c,atr}=o,F=[],bearDiv=K.div&&K.div.t==='bear',supBroken=K.tl.sup&&c<K.tl.sup.at;
+  if(!o.row&&halOnly()&&!['sc','dis'].includes(halOf(o.sym)))F.push('العملة مخفية بفلتر «المباحة فقط» (يمكنك إيقافه من صفحة التوصيات).');
+  if(LM.block.has(o.sym))F.push('العملة ضمن قائمة «العملات الممنوعة» في حدودك الشخصية.');
+  if(o.conv<28)F.push('القوة المجمعة '+o.conv+' أقل من الحد 28 (المؤشرات + قراءة الشارت + توافق الأطر + الأخبار والحيتان).');
+  if(K.cs<10)F.push('قراءة الشارت '+K.cs+' أقل من 10: بنية القمم والقيعان والدعم والحجم لا تدعم الشراء بعد.');
+  if(!(R.plan&&R.plan.dir>0))F.push('التوصية الفنية لم تصل لمستوى شراء (لا خطة صعودية).');
+  if(K.rsi>=74)F.push('RSI '+K.rsi.toFixed(0)+': تشبع شرائي، الدخول الآن مخاطرته عالية.');
+  if(K.conf<0)F.push('الأطر الزمنية متعارضة: الاتجاه الأكبر هابط.');
+  if(R.agree<.5)F.push('توافق المؤشرات '+Math.round(R.agree*100)+'% أقل من 50%.');
+  if(K.bos<0)F.push('كسر هيكلي هابط في الشارت.');
+  if((bearDiv||supBroken)&&o.conv<45)F.push(bearDiv?'دايفرجنس بيعي (الزخم يضعف).':'السعر كسر خط الدعم الصاعد.');
+  const pc=pxCheck(o.sym);if(pc.status==='bad')F.push('فرق كبير في السعر بين المصادر ('+pc.mx.toFixed(1)+'%)، تحقق قبل أي قرار.');
+  const r7=retOver(o.sym,168);if(isFinite(r7)&&r7>.10)F.push('صعدت '+(r7*100).toFixed(0)+'% في 7 أيام: لا نطارد الصعود، وننتظر تصحيحاً.');
+  const dOk=tfOptions(o.sym).some(x=>x.f===24),dTs=dOk?trendSign(getA(o.sym,24)):1;if(dTs<=0)F.push('الاتجاه اليومي '+(dTs<0?'هابط':'غير محسوم')+': ننتظر سعراً فوق EMA50 اليومي وEMA20 فوقها.');
+  if(o.row&&o.row.w>=LM.maxPct)F.push('وزنها في محفظتك '+o.row.w.toFixed(0)+'% وهو بلغ حدك الأقصى '+LM.maxPct+'%.');
+  return F}
+function buildRecs(){
+  const LM=limits(),P=pfAnalyze(),cash=+S.pf.cash||0,hyp=!(P.total>0),capital=P.total>0?P.total:1000;
+  const held=new Map(P.rows.map(r=>[r.p.sym,r])),cands=[];
+  for(const sym of Object.keys(S.data)){const o=mkCand(sym,held.get(sym));if(o)cands.push(o)}
   // الشراء
   const buys=[],hOnly=halOnly(),okH=o=>!hOnly||['sc','dis'].includes(halOf(o.sym));
   for(const o of cands){const {K,R,c,atr}=o;if(!o.row&&!okH(o))continue;if(LM.block.has(o.sym))continue;
