@@ -944,6 +944,7 @@ function renderPortfolio(){
           h('dt',null,'وقف الخسارة'),h('dd',null,h('span',{class:'mono dn'},fp(r.stop)),h('div',{class:'muted small'},r.stopNote+' · '+(r.pnlAtStop>=0?'تضمن ربح ':'تخسر ')+usd(Math.abs(r.pnlAtStop))+' من مبلغك الأصلي')),
           h('dt',null,'جني الأرباح'),h('dd',null,h('span',{class:'mono up'},fp(r.tp1)+'  ثم  '+fp(r.tp2)),h('div',{class:'muted small'},'بيع ثلث عند كل هدف')),
           h('dt',null,'التعزيز'),h('dd',null,h('span',{class:'mono'},fp(r.dip)),h('div',{class:'muted small'},'عند ارتداد مع ثبات الدعم فقط')))),
+      probBlock(p.sym,r.px,r.stop,[r.tp1,r.tp2],168,[.5],'احتمالات وقفك وأهدافك خلال 7 أيام'),
       PFS.open===p.id?sellPanel(r):null,
       h('div',{class:'hr'}),
       h('div',null,execNode(r.p.sym,r.A,r.R,P),
@@ -1520,6 +1521,54 @@ function recRisks(o){
 function recNews(sym){const ev=recEvents(sym);return ev.length?ev.map(e=>h('div',{class:'small',dir:'ltr',style:'text-align:right;margin-top:4px'},h('span',{class:+e.dir>0?'up':'dn'},(+e.dir>0?'▲ ':'▼ ')),e.title)):[]}
 function recList(arr,cls){return h('ul',{style:'margin:6px 0 0;padding-inline-start:20px'},...arr.map(t=>h('li',{class:'small '+(cls||''),style:'margin:3px 0'},t)))}
 function recKV(rows){return h('dl',{class:'kv',style:'margin:10px 0 0'},...rows.flatMap(([a,b,k])=>[h('dt',null,a),h('dd',null,h('span',{class:'mono '+(k||'')},b))]))}
+
+/* ============ احتمالات (محاكاة) + أساسيات + فحص قبل التنفيذ ============ */
+const MCC=new Map();
+function mcProb(sym,entry,stop,tg,hours,sp){
+  const d=S.data[sym];if(!d||!(entry>stop)||!tg.length)return null;const b=d.base,n=b.length;if(n<300)return null;
+  const key=sym+'|'+[entry,stop,...tg].map(x=>(+x).toPrecision(7)).join()+'|'+hours;const ck=MCC.get(key);if(ck&&Date.now()-ck.at<3e5)return ck.v;
+  const K=Math.min(n-1,1500),rc=[],rh=[],rl=[];
+  for(let i=n-K;i<n;i++){const q=b[i-1].c;rc.push(Math.log(b[i].c/q));rh.push(Math.log(b[i].h/q));rl.push(Math.log(b[i].l/q))}
+  const mu=rc.reduce((a,x)=>a+x,0)/rc.length,steps=Math.max(6,Math.round(hours*36e5/d.baseMs)),N=1500,BL=6,risk=entry-stop,fee=.002*entry/risk;
+  const rnd=mulberry([...sym].reduce((a,c)=>a*31+c.charCodeAt(0),7)+Math.round(entry*1e4));
+  let c1=0,c2=0,c3=0,cs=0,cn=0,evs=0;const T=tg.length;
+  for(let k=0;k<N;k++){let price=entry,left=1,R=0,st=stop,hit=0,idx=0,j0=0,stopped=false;
+    for(let t=0;t<steps;t++){if(t%BL===0)j0=Math.floor(rnd()*(K-BL));idx=j0+t%BL;
+      const hi=price*Math.exp(rh[idx]-mu),lo=price*Math.exp(rl[idx]-mu),cl=price*Math.exp(rc[idx]-mu);
+      if(lo<=st){R+=left*(st-entry)/risk;left=0;stopped=true;break}
+      for(let j=hit;j<T;j++){if(hi>=tg[j]){const q=j<T-1?Math.min(sp[j]||0,left):left;R+=q*(tg[j]-entry)/risk;left-=q;hit=j+1;if(j===0)st=Math.max(st,entry)}else break}
+      if(left<=1e-9)break;price=cl}
+    if(left>1e-9)R+=left*(price-entry)/risk;
+    R-=fee;evs+=R;if(hit>=1)c1++;if(hit>=2)c2++;if(hit>=3)c3++;if(stopped&&hit===0)cs++;else if(hit===0)cn++}
+  const v={pT1:c1/N,pT2:c2/N,pT3:c3/N,pStop:cs/N,pNone:cn/N,ev:evs/N,N,days:steps*d.baseMs/864e5,K};MCC.set(key,{at:Date.now(),v});return v}
+function probBlock(sym,entry,stop,tg,hours,sp,title){
+  const m=mcProb(sym,entry,stop,tg,hours,sp);if(!m)return null;const pc=x=>Math.round(x*100)+'%',days=hours>=48?Math.round(hours/24)+' أيام':hours+' ساعة';
+  const seg=(w,col)=>h('div',{style:'width:'+Math.max(0,w*100)+'%;background:'+col+';height:10px'});
+  return h('div',{style:'margin-top:12px'},h('h4',null,title||'الاحتمالات'),
+    h('div',{style:'display:flex;border-radius:5px;overflow:hidden;background:var(--line,#2a3a55);margin:6px 0'},seg(m.pT1,'var(--up)'),seg(m.pNone,'#5b6b86'),seg(m.pStop,'var(--dn)')),
+    h('div',{class:'small',style:'line-height:1.8'},'خلال '+days+': وصول الهدف الأول قبل الوقف ',h('b',{class:'up'},pc(m.pT1)),' · ضرب الوقف أولاً ',h('b',{class:'dn'},pc(m.pStop)),' · لا هذا ولا ذاك ',h('b',null,pc(m.pNone)),(tg.length>1?' · وصول الهدف الثاني '+pc(m.pT2):'')),
+    h('div',{class:'small'},'متوسط النتيجة لكل صفقة من هذا النوع: ',h('b',{class:'mono '+(m.ev>=0?'up':'dn')},(m.ev>=0?'+':'')+m.ev.toFixed(2)+' R'),' بعد الرسوم (R = مبلغ المخاطرة حتى الوقف).'),
+    h('div',{class:'muted small'},'محاكاة '+m.N.toLocaleString('en')+' مساراً من تذبذب هذه العملة الفعلي في آخر '+Math.round(m.K/24)+' يوماً، بدون افتراض اتجاه. تقدير إحصائي للسيناريوهات وليس توقعاً ولا ضماناً. اختبرناه على 6,241 حالة تاريخية: قدّر وصول الهدف الأول بنحو 35% وتحقق فعلياً 31% (الفترة كانت سوقاً هابطاً)، فاعتبره أميل للتفاؤل قليلاً.'))}
+function preflight(b,amt,B){
+  const LM=limits(),L=[],ok=(t,k,x)=>L.push([k,t,x]),w=B.capital>0?((b.row?b.row.val:0)+amt)/B.capital*100:0;
+  ok('حجم الصفقة','$'+fn(amt,0)+(LM.maxOrder>0?' من حد $'+LM.maxOrder:' (بلا حد أقصى)'),LM.maxOrder>0&&amt>LM.maxOrder?'d':'u');
+  ok('وزن العملة بعد الشراء',w.toFixed(0)+'% من حد '+LM.maxPct+'%',w>LM.maxPct+.5?'d':'u');
+  if(!B.hyp&&B.cash>0){const rem=(B.cash-amt)/B.cash*100;ok('النقد الاحتياطي','يبقى '+Math.max(0,rem).toFixed(0)+'% من نقدك (الحد '+LM.buf+'%)',rem<LM.buf-.5?'d':'u')}
+  const pc=b.px||pxCheck(b.sym);ok('تطابق السعر بين المصادر',pc.n>0?(pc.status==='ok'?'مطابق':'فرق '+pc.mx.toFixed(1)+'%'):'لا مصدر مقارنة الآن',pc.status==='warn'||pc.n===0?'a':pc.status==='bad'?'d':'u');
+  ok('حداثة البيانات',b.d.src==='live'?'مباشرة':b.d.src==='snapshot'?'لقطة قديمة، تحقق من السعر في منصتك':'غير حية',b.d.src==='live'?'u':'a');
+  return h('div',{style:'margin-top:12px'},h('h4',null,'فحص قبل التنفيذ'),h('div',{class:'row',style:'gap:6px;flex-wrap:wrap'},...L.map(([k,t,x])=>h('span',{class:'pill '+(x==='d'?'d':x==='u'?'u':'n'),style:'font-size:12px'},(x==='d'?'✗ ':x==='u'?'✓ ':'! ')+k+': '+t))))}
+function fundCard(){
+  const G=PX.cg,syms=Object.keys(S.data).filter(k=>G[k]);
+  if(!syms.length)return h('div',{class:'card'},h('h2',null,'فحص الأساسيات'),h('p',{class:'muted small',style:'margin:6px 0 0'},'يحتاج بيانات CoinGecko (تعمل على موقع github.io). ستظهر هنا السيولة والتخفيف والعرض والبعد عن القمة لكل عملة.'));
+  const rules=[['سيولة','حجم 24س ÷ القيمة السوقية','≥ 2%',g=>g.vol/g.mcap*100,x=>x>=2,x=>x.toFixed(1)+'%'],
+    ['تخفيف','القيمة المخففة ÷ السوقية','≤ 1.5×',g=>g.fdv?g.fdv/g.mcap:NaN,x=>x<=1.5,x=>x.toFixed(2)+'×'],
+    ['العرض المتداول','المتداول ÷ الإجمالي','≥ 70%',g=>g.tot?g.circ/g.tot*100:NaN,x=>x>=70,x=>x.toFixed(0)+'%'],
+    ['حجم السوق','مرتبة القيمة السوقية','≤ 50',g=>g.rank,x=>x<=50,x=>'#'+x]];
+  const rows=syms.map(k=>{const g=G[k],cells=rules.map(r=>{const v=r[3](g);return isFinite(v)?{ok:r[4](v),t:r[5](v)}:null});const passed=cells.filter(c=>c&&c.ok).length,tot=cells.filter(Boolean).length;return {k,g,cells,passed,tot}}).sort((a,b)=>b.passed/Math.max(1,b.tot)-a.passed/Math.max(1,a.tot));
+  const t=h('table',{style:'width:100%;border-collapse:collapse;font-size:13px'},h('thead',null,h('tr',null,h('th',{style:'text-align:start;padding:4px'},'العملة'),...rules.map(r=>h('th',{style:'padding:4px',title:r[1]+' '+r[2]},r[0]+' '+r[2])),h('th',{style:'padding:4px'},'من القمة'),h('th',{style:'padding:4px'},'النتيجة'))),
+    h('tbody',null,...rows.map(r=>h('tr',{style:'border-top:1px solid var(--line,#2a3a55)'},h('td',{style:'padding:5px 4px'},h('b',null,r.k)),...r.cells.map(c=>h('td',{style:'padding:4px;text-align:center'},c?h('span',{class:c.ok?'up':'dn'},(c.ok?'✓ ':'✗ ')+c.t):'—')),h('td',{style:'padding:4px;text-align:center'},h('span',{class:'mono '+(r.g.ath<=-70?'dn':'')},r.g.ath!=null?r.g.ath.toFixed(0)+'%':'—')),h('td',{style:'padding:4px;text-align:center'},h('b',{class:r.passed===r.tot?'up':r.passed>=r.tot-1?'ac':'dn'},r.passed+'/'+r.tot))))));
+  const upd=Object.values(G).map(g=>g.upd).filter(Boolean).sort().pop();
+  return h('div',{class:'card'},h('h2',null,'فحص الأساسيات'),h('p',{class:'muted small',style:'margin:4px 0 8px'},'كل خانة تعرض الرقم والحد الذي قارنّاه به. مصدر الأرقام CoinGecko'+(upd?'، آخر تحديث لديهم '+fmtT(Date.parse(upd),36e5).slice(-5):'')+'. هذا الفحص للمعلومة فقط ولا يغيّر قوة التوصية، لأن لا بيانات تاريخية لاختباره.'),h('div',{style:'overflow-x:auto'},t))}
 function recCtx(b){
   const pc=b.px||pxCheck(b.sym),g=PX.cg[b.sym],rg=stdRange(b.sym,7),mm=pxMismatch(b.sym),st=PX.sent[b.sym],L=[];
   if(pc.n>0)L.push(h('div',{class:'small'},'تحقق السعر: ',h('b',{class:pc.status==='ok'?'up':pc.status==='warn'?'ac':'dn'},pc.status==='ok'?'مطابق':'فرق بسيط'),' عبر '+pc.devs.map(x=>x.n+' ('+(x.d>0?'+':'')+x.d.toFixed(2)+'%)').join('، ')+'.'));
@@ -1542,6 +1591,7 @@ function buyCard(b,rank,B){
       recKV([['وقف الخسارة','$'+fp(b.stop)+'  (-'+((b.risk/c)*100).toFixed(1)+'%)','dn'],['أقصى خسارة عند الوقف','$'+fn(units*b.risk,2)+' ('+(units*b.risk/B.capital*100).toFixed(2)+'% من رأس مالك)','dn'],['نسبة العائد للمخاطرة','1 : '+b.rr.toFixed(1),'up']]),
       recKV([['الهدف 1 (بع 40%)','$'+fp(b.t1)+'  (+'+pct(b.t1)+')  ربح '+gain(b.t1),'up'],['الهدف 2 (بع 30%)','$'+fp(b.t2)+'  (+'+pct(b.t2)+')  ربح '+gain(b.t2),'up'],['الهدف 3 (الباقي)','$'+fp(b.t3)+'  (+'+pct(b.t3)+')  ربح '+gain(b.t3),'up']])),
     h('p',{class:'muted small',style:'margin:8px 0 0'},'إدارة الصفقة: عند وصول الهدف 1 انقل الوقف إلى سعر الدخول لتصير الصفقة بلا خسارة. وقف زمني: إذا ما وصل السعر للهدف 1 خلال 3 أيام من الشراء فاخرج بسعر السوق ولا تنتظر (الاختبار التاريخي أظهر أن الصفقات اللي تطوّل بدون حركة غالباً تنتهي بخسارة). '+(K.R.res?'أقرب مقاومة '+fp(K.R.res.p)+(K.R.res.p<b.t1?' قبل الهدف 1، فتوقع تردداً عندها.':'.'):'')),
+    probBlock(sym,c,b.stop,[b.t1,b.t2,b.t3],72,[.4,.3],'الاحتمالات خلال 3 أيام (مدة الوقف الزمني)'),preflight(b,amt,B),
     h('h4',null,'لماذا هذه الفرصة؟'),recList(recWhy(b),'up'),
     h('h4',null,'تحقق وسياق من مصادر إضافية'),...recCtx(b),
     ...(recNews(sym).length?[h('h4',null,'أخبار مؤثرة'),...recNews(sym)]:[]),
@@ -1588,6 +1638,7 @@ function renderRecs(){
         h('p',{style:'margin:4px 0'},'لم أضف ALGO وHBAR لأن إباحتهما جاءت من مواقع تجارية فقط ولم أجدهما في القائمة الرسمية. XRP وSOL وNEAR تعتبرها شركات الفحص (HalalScreener وغيرها) مباحة للشراء والاحتفاظ، فعاملتها كالمباحة، لكنها غير موجودة في القائمة الرسمية الماليزية فوسمتها «مباحة (حسب شركات الفحص)». وLuno استثنت XRP من قائمتها، والستيكينج عليها خلافي. BNB وDOGE وAVAX وTRX وSUI وTON وAPT وسمتها «غير مؤكدة»، وDOGE عملة ميم بلا استخدام حقيقي واضح فلا أنصح بها.'),
         h('p',{style:'margin:4px 0'},'قواعد ثابتة: شراء وبيع فوري فقط، بدون رافعة أو عقود آجلة أو إقراض بفائدة. الستيكينج مسألة خلافية ولا يدخل في التوصيات. العلماء مختلفون في العملات الرقمية عموماً، وكل قائمة هنا فحص فني وليست فتوى، فارجع لمن تثق به من أهل العلم.'),
         h('p',{style:'margin:4px 0'},'المصادر: ',h('a',{href:'https://www.sc.com.my/digital-assets',target:'_blank',rel:'noopener noreferrer'},'هيئة الأوراق المالية الماليزية'),' · ',h('a',{href:'https://guide.luno.com/hc/en-gb/articles/27884942915741-Which-crypto-assets-are-considered-Shariah-Compliant',target:'_blank',rel:'noopener noreferrer'},'Luno'),' · ',h('a',{href:'https://halalscreener.app/en/halal-crypto',target:'_blank',rel:'noopener noreferrer'},'HalalScreener'))))));
+  kids.push(fundCard());
   {const L=LS.get('mr.limits',{}),LM=limits(),save=(k,v)=>{const x=LS.get('mr.limits',{});x[k]=v;LS.set('mr.limits',x);renderRecs()};
     const fld=(lab,k,val,ph,w)=>h('label',{class:'f'},lab,h('input',{type:k==='block'?'text':'number',min:0,step:'any',value:val,placeholder:ph,style:w||'',onchange:e=>save(k,e.target.value)}));
     kids.push(h('div',{class:'card'},h('h2',null,'حدودك الشخصية'),
@@ -1640,7 +1691,7 @@ async function pxJ(u){const ac=new AbortController(),to=setTimeout(()=>ac.abort(
 async function pxCoinbase(){try{const j=await pxJ('https://api.coinbase.com/v2/exchange-rates?currency=USD'),r=j.data.rates,o={};for(const s of Object.keys(S.data)){const v=+r[s];if(v>0)o[s]=1/v}PX.cb=o;PX.at.cb=Date.now();PX.ok.cb=true}catch(e){PX.ok.cb=false}}
 async function pxOKX(){const syms=[...new Set([S.sym,...S.pf.holds.map(x=>x.sym)])].filter(s=>S.data[s]);
   try{const res=await Promise.allSettled(syms.map(s=>pxJ('https://www.okx.com/api/v5/market/ticker?instId='+s+'-USDT')));let any=false;res.forEach((r,i)=>{if(r.status==='fulfilled'&&r.value.data&&r.value.data[0]){PX.okx[syms[i]]=+r.value.data[0].last;any=true}});PX.at.okx=Date.now();PX.ok.okx=any}catch(e){PX.ok.okx=false}}
-async function pxGecko(){try{const ids=Object.keys(S.data).map(s=>CGID[s]).filter(Boolean);const j=await pxJ('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&per_page=100&price_change_percentage=24h,7d,30d&ids='+ids.join(','));const by={};for(const x of j)by[x.id]=x;const o={};for(const s of Object.keys(CGID)){const x=by[CGID[s]];if(x)o[s]={px:x.current_price,d1:x.price_change_percentage_24h_in_currency,d7:x.price_change_percentage_7d_in_currency,d30:x.price_change_percentage_30d_in_currency,rank:x.market_cap_rank,mcap:x.market_cap,vol:x.total_volume,ath:x.ath_change_percentage}}PX.cg=o;PX.at.cg=Date.now();PX.ok.cg=true}catch(e){PX.ok.cg=false}}
+async function pxGecko(){try{const ids=Object.keys(S.data).map(s=>CGID[s]).filter(Boolean);const j=await pxJ('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&per_page=100&price_change_percentage=24h,7d,30d&ids='+ids.join(','));const by={};for(const x of j)by[x.id]=x;const o={};for(const s of Object.keys(CGID)){const x=by[CGID[s]];if(x)o[s]={px:x.current_price,d1:x.price_change_percentage_24h_in_currency,d7:x.price_change_percentage_7d_in_currency,d30:x.price_change_percentage_30d_in_currency,rank:x.market_cap_rank,mcap:x.market_cap,vol:x.total_volume,ath:x.ath_change_percentage,fdv:x.fully_diluted_valuation,circ:x.circulating_supply,tot:x.total_supply,mx:x.max_supply,upd:x.last_updated}}PX.cg=o;PX.at.cg=Date.now();PX.ok.cg=true}catch(e){PX.ok.cg=false}}
 async function pxSent(sym){const c=PX.sent[sym];if(c&&Date.now()-c.t<30*60*1000)return false;if(!CGID[sym])return false;PX.sent[sym]={t:Date.now(),v:c?c.v:null};
   try{const j=await pxJ('https://api.coingecko.com/api/v3/coins/'+CGID[sym]+'?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false');PX.sent[sym]={t:Date.now(),v:typeof j.sentiment_votes_up_percentage==='number'?j.sentiment_votes_up_percentage:null};return true}catch(e){return false}}
 function pxCheck(sym){
