@@ -45,7 +45,7 @@ async function filters(sym) {
     try {
       if (LIVE && lp.stopId) { const o = await api('GET', '/api/v3/order', { symbol: s + 'USDT', orderId: lp.stopId }); if (o.status === 'FILLED') { const got = +o.cummulativeQuoteQty * 0.999; L.realized += got - lp.cost; delete L.pos[id]; msgs.push(`${ag}: ضُرب وقف ${s}`); continue; } }
       if (!pp) {
-        if (!LIVE) { log('DRY would sell', id); msgs.push(`(تجريبي) ${ag} كان سيبيع ${s}`); continue; }
+        if (!LIVE) { log('DRY would sell', id); msgs.push(`🔴 ${ag}: بِع ${s} الآن (إشارة خروج) وألغِ أمر الوقف`); continue; }
         if (lp.stopId) await api('DELETE', '/api/v3/order', { symbol: s + 'USDT', orderId: lp.stopId }).catch(() => { });
         const f = await filters(s), bal = (await api('GET', '/api/v3/account')).balances.find(b => b.asset === s) || { free: 0 }, q = Math.min(+bal.free, lp.qty);
         const qs = floorTo(q, f.step);
@@ -70,7 +70,7 @@ async function filters(sym) {
     if (A.t - pp.t0 > 2 * 36e5) continue;                                         // صفقة قديمة: لا نطارد
     try {
       const cur = await lastPx(s); if (cur > pp.e * 1.01) { log('price ran away', id); continue; }
-      if (!LIVE) { log('DRY would buy', id); msgs.push(`(تجريبي) ${ag} كان سيشتري ${s}`); L.pos[id] = { dry: true, qty: 0, cost: ORDER, stop: pp.stop }; continue; }
+      if (!LIVE) { log('DRY would buy', id); msgs.push(`🟢 ${ag}: اشترِ ${s} بمبلغ ${ORDER}$ تقريباً عند ${cur}\n🛑 وقف الخسارة: ${pp.stop.toPrecision(5)} (${((1 - pp.stop / cur) * 100).toFixed(1)}% تحت السعر)\n⏱ الخروج: عند إشارة الوكيل أو ضرب الوقف`); L.pos[id] = { dry: true, qty: 0, cost: ORDER, stop: pp.stop }; continue; }
       const f = await filters(s); if (ORDER < f.minNot * 1.2) { log('order too small for', s); continue; }
       const usdt = (await api('GET', '/api/v3/account')).balances.find(b => b.asset === 'USDT'); if (+usdt.free < ORDER) { log('insufficient USDT'); continue; }
       const o = await api('POST', '/api/v3/order', { symbol: s + 'USDT', side: 'BUY', type: 'MARKET', quoteOrderQty: ORDER.toFixed(2) });
