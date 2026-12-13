@@ -398,19 +398,12 @@ const DEMO=[
   {s:'BTC',n:'بيتكوين',p:95000,vol:.0055,seed:11,v:1800},
   {s:'ETH',n:'إيثريوم',p:3300,vol:.0075,seed:22,v:24000},
   {s:'SOL',n:'سولانا',p:190,vol:.0105,seed:33,v:310000},
-  {s:'BNB',n:'بينانس كوين',p:680,vol:.0065,seed:44,v:42000},
   {s:'XRP',n:'ريبل',p:2.3,vol:.0095,seed:55,v:90000000},
-  {s:'DOGE',n:'دوج كوين',p:.32,vol:.0125,seed:66,v:700000000},
   {s:'NEAR',n:'نير بروتوكول',p:5.5,vol:.0115,seed:77,v:2500000},
   {s:'ADA',n:'كاردانو',p:.9,vol:.0095,seed:88,v:60000000},
-  {s:'AVAX',n:'أفالانش',p:38,vol:.0105,seed:99,v:900000},
   {s:'LINK',n:'تشين لينك',p:22,vol:.0095,seed:111,v:1500000},
   {s:'DOT',n:'بولكادوت',p:7,vol:.0095,seed:122,v:3000000},
   {s:'LTC',n:'لايتكوين',p:105,vol:.0085,seed:133,v:200000},
-  {s:'TRX',n:'ترون',p:.25,vol:.0075,seed:144,v:150000000},
-  {s:'SUI',n:'سوي',p:4,vol:.0125,seed:155,v:12000000},
-  {s:'TON',n:'تون كوين',p:5.5,vol:.0105,seed:166,v:3000000},
-  {s:'APT',n:'أبتوس',p:9,vol:.0115,seed:177,v:1500000},
   {s:'XLM',n:'ستيلار',p:.11,vol:.0105,seed:188,v:250000000},
   {s:'ATOM',n:'كوزموس',p:1,vol:.011,seed:199,v:3000000},
   {s:'BCH',n:'بيتكوين كاش',p:158,vol:.0095,seed:210,v:140000},
@@ -510,6 +503,8 @@ const S={sym:'BTC',f:4,page:'candles',data:{},events:LS.get('mr.events',[]),whal
 const CACHE=new Map();
 S.pf=LS.get('mr.pf',{cash:0,holds:[]});
 const IMG={blob:null,url:null};
+function limits(){const L=LS.get('mr.limits',{});const n=(v,d,lo,hi)=>{v=+v;return isFinite(v)&&v>=lo&&v<=hi?v:d};
+  return {maxPct:n(L.maxPct,25,1,100),buf:n(L.buf,30,0,95),maxOrder:n(L.maxOrder,0,0,1e9),block:new Set(String(L.block||'').toUpperCase().split(/[\s,،]+/).filter(Boolean))}}
 function loadData(){
   S.data={};for(const d of DEMO)S.data[d.s]={name:d.n,base:genDemo(d),baseMs:3600e3,demo:true,src:'demo'};
   const cu=LS.get('mr.custom',{});
@@ -909,6 +904,22 @@ function pfAnalyze(){
   }
   const lossAll=rows.reduce((a,r)=>a+r.lossAtStop,0);
   return {rows,total,hv,cash,lossAll}}
+function rebCard(P){
+  const G=LS.get('mr.targets',{band:5,t:{}}),band=+G.band>0?+G.band:5,T=G.t||{};
+  const save=()=>{LS.set('mr.targets',G);renderPortfolio()};
+  const syms=P.rows.map(r=>r.p.sym),sum=syms.reduce((a,k)=>a+(+T[k]||0),0);
+  const kids=[h('h2',null,'إعادة التوازن'),h('p',{class:'muted small',style:'margin:4px 0 10px'},'حدد النسبة التي تريدها لكل عملة من محفظتك (النقد هو الباقي). حين تبتعد أي عملة عن هدفها بأكثر من الهامش، يقترح عليك البرنامج كم تبيع أو تشتري لتعود. تنفيذه بيدك دائماً.')];
+  if(!syms.length)return h('div',{class:'card'},...kids,h('p',{class:'muted'},'أضف عملات لمحفظتك أولاً.'));
+  kids.push(h('div',{class:'form'},...syms.map(k=>h('label',{class:'f'},'هدف '+k+' (%)',h('input',{type:'number',min:0,max:100,step:'any',value:T[k]!=null?T[k]:'',placeholder:'مثال: 20',onchange:e=>{if(e.target.value==='')delete T[k];else T[k]=Math.max(0,Math.min(100,+e.target.value));G.t=T;save()}}))),
+    h('label',{class:'f'},'هامش الانحراف (%)',h('input',{type:'number',min:1,max:50,step:'any',value:band,onchange:e=>{G.band=+e.target.value||5;G.t=T;save()}}))));
+  if(sum>100)kids.push(h('p',{class:'note',style:'margin:8px 0 0'},'مجموع الأهداف '+sum+'% وهو أكثر من 100%. خفّض بعضها.'));
+  const out=[];
+  for(const r of P.rows){const k=r.p.sym;if(T[k]==null)continue;const d=r.w-T[k];
+    if(Math.abs(d)<=band){out.push(h('div',{class:'item'},h('div',null,h('b',null,k),' ',h('span',{class:'muted small'},'الآن '+r.w.toFixed(1)+'% · الهدف '+T[k]+'%')),h('span',{class:'pill u'},'ضمن الهامش')));continue}
+    const amt=Math.abs(d)/100*P.total,qty=amt/r.px,sell=d>0;
+    out.push(h('div',{class:'item'},h('div',null,h('b',null,k),' ',h('span',{class:'muted small'},'الآن '+r.w.toFixed(1)+'% · الهدف '+T[k]+'%'),h('div',{class:'small',style:'margin-top:3px'},(sell?'بِع ':'اشترِ ')+qtyFmt(qty)+' '+k+' (≈ '+usd(amt)+')'+(sell?'':' وتحتاج نقداً بهذا المبلغ'))),h('span',{class:'pill '+(sell?'d':'u')},sell?'زائدة':'ناقصة')))}
+  if(out.length)kids.push(h('div',{class:'list',style:'margin-top:10px'},...out));else kids.push(h('p',{class:'muted small',style:'margin:8px 0 0'},'اكتب هدفاً لعملة واحدة على الأقل لتظهر الاقتراحات.'));
+  return h('div',{class:'card'},...kids)}
 function renderPortfolio(){
   $('pSym').replaceChildren(...Object.keys(S.data).map(k=>h('option',{value:k,selected:k===S.sym},k+' · '+S.data[k].name)));
   $('pfCash').value=S.pf.cash||0;
@@ -919,6 +930,7 @@ function renderPortfolio(){
     tile('الربح / الخسارة',usd(pnl),cost?fpc(pnl/cost*100):'',pnl>=0?'u':'d'),tile('خسارتك إن ضُربت كل الوقوف',usd(-lossAll),total?fpc(-lossAll/total*100)+' من المحفظة':'',lossAll/total>.08?'d':''));
   const box=$('pfHold');box.replaceChildren();
   if(!rows.length)box.append(h('div',{class:'card empty'},'لم تضف عملات بعد. اختر العملة والمبلغ الذي استثمرته من النموذج أعلاه.'));
+  box.append(rebCard(P));
   for(const r of rows){const {p}=r;
     box.append(h('div',{class:'card'},
       h('div',{class:'row',style:'justify-content:space-between'},h('div',{class:'row'},h('h2',null,p.sym),h('span',{class:'pill '+(r.k==='u'?'u':r.k==='d'?'d':'n'),style:'font-size:15px'},r.act)),h('div',{class:'row'},h('button',{class:'btn sm pri',onclick:()=>{PFS.open=PFS.open===p.id?null:p.id;PFS.qty='';PFS.px='';renderPortfolio()}},'بيع'),h('button',{class:'btn sm',onclick:()=>{S.pf.holds=S.pf.holds.filter(x=>x.id!==p.id);savePF();renderAll()}},'حذف من محفظتي'))),
@@ -1052,7 +1064,7 @@ function liveRender(curChanged,force){
   else if(pg==='overview'){if(f5)renderOverview()}
   else if(pg==='whales'||pg==='advice'){const a=document.activeElement;if((force||LV.n%10===0)&&!(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)))pg==='whales'?renderWhales():renderAdvice()}
   else if(pg==='paper'){if(force||LV.n%5===0)renderPaper()}
-  else if(pg==='recs'){if(force||LV.n%10===0)renderRecs()}
+  else if(pg==='recs'){const a=document.activeElement;if((force||LV.n%10===0)&&!(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)))renderRecs()}
   else if(pg==='news'){if(force||LV.n%10===0)renderNews()}
   else if(pg==='mycharts'){if(force||LV.n%10===0)renderMyCharts()}
   else if(pg==='portfolio'){const a=document.activeElement;if((force||LV.n%10===0)&&!(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName)))renderPortfolio()}
@@ -1442,7 +1454,7 @@ function setupNewsAuto(){
 const RC={prev:null,first:true};
 function recEvents(sym){const now=Date.now();return S.events.filter(e=>(e.asset==='ALL'||e.asset===sym)).map(e=>{const age=(now-(e.t||evMs(e)))/dayMs;return {e,age,w:Math.abs(+e.dir)*(+e.str)*Math.pow(.5,Math.max(0,age)/5)}}).filter(x=>x.age>=-.5&&x.age<=5&&+x.e.dir!==0).sort((a,b)=>b.w-a.w).slice(0,2).map(x=>x.e)}
 function buildRecs(){
-  const P=pfAnalyze(),cash=+S.pf.cash||0,hyp=!(P.total>0),capital=P.total>0?P.total:1000;
+  const LM=limits(),P=pfAnalyze(),cash=+S.pf.cash||0,hyp=!(P.total>0),capital=P.total>0?P.total:1000;
   const held=new Map(P.rows.map(r=>[r.p.sym,r])),cands=[];
   for(const sym of Object.keys(S.data)){
     const d=S.data[sym];if(!d||!d.base||d.base.length<120)continue;
@@ -1456,7 +1468,7 @@ function buildRecs(){
     cands.push({sym,d,K,R,NS,WS,c,atr,conv,pos,tot:ev.length,conf,row:held.get(sym)||null,ev,f})}
   // الشراء
   const buys=[],hOnly=halOnly(),okH=o=>!hOnly||['sc','dis'].includes(halOf(o.sym));
-  for(const o of cands){const {K,R,c,atr}=o;if(!o.row&&!okH(o))continue;
+  for(const o of cands){const {K,R,c,atr}=o;if(!o.row&&!okH(o))continue;if(LM.block.has(o.sym))continue;
     const bearDiv=K.div&&K.div.t==='bear',supBroken=K.tl.sup&&c<K.tl.sup.at;
     const pc=pxCheck(o.sym);o.px=pc;if(pc.status==='bad')continue;
     const okSig=o.conv>=28&&K.cs>=10&&R.plan&&R.plan.dir>0&&K.rsi<74&&K.conf>=0&&R.agree>=.5&&K.bos>=0&&((!bearDiv&&!supBroken)||o.conv>=45);
@@ -1464,19 +1476,19 @@ function buildRecs(){
     const r7=retOver(o.sym,168),dOk=tfOptions(o.sym).some(x=>x.f===24),dTs=dOk?trendSign(getA(o.sym,24)):1;
     if(isFinite(r7)&&r7>.10){o.block='صعدت '+(r7*100).toFixed(0)+'% خلال 7 أيام: لا نطارد الصعود، ننتظر تصحيحاً يرجّعها تحت +10% أسبوعياً أو نحو الدعم.';continue}
     if(dTs<=0){o.block='الإشارة على 4 ساعات إيجابية لكن الاتجاه اليومي '+(dTs<0?'هابط':'غير محسوم')+': ننتظر أن يصير الاتجاه اليومي صاعداً (السعر فوق EMA50 اليومي وEMA20 فوقها).';continue}
-    if(o.row&&o.row.w>=25)continue;
+    if(o.row&&o.row.w>=LM.maxPct)continue;
     let stop=(K.chartStop<c-.8*atr&&K.chartStop>c-4*atr)?K.chartStop:R.plan.stop;
     if(stop>=c)stop=c-1.5*atr;
     const risk=c-stop,t1=c+1.5*risk,t2=c+2.5*risk,t3=c+4*risk,rr=(t2-c)/risk;
     if(rr<1.5)continue;
     buys.push(Object.assign(o,{stop,risk,t1,t2,t3,rr}))}
   buys.sort((a,b)=>b.conv-a.conv);
-  const top=buys.slice(0,5);let budget=hyp?capital*.7:cash*.7,left=budget;const reserve=hyp?capital*.3:cash-budget;
+  const top=buys.slice(0,5);const bf=1-LM.buf/100;let budget=hyp?capital*bf:cash*bf,left=budget;const reserve=hyp?capital*(1-bf):cash-budget;
   for(const b of top){
     const riskBudget=capital*.01*(b.conf==='عالية'?1:b.conf==='متوسطة'?.7:.4);
-    let amt=riskBudget/b.risk*b.c;amt=Math.min(amt,capital*.25);
-    if(b.row)amt=Math.min(amt,Math.max(0,(.25-b.row.w/100)*capital));
-    amt=Math.min(amt,left);b.amt=amt>=10?amt:0;left-=b.amt}
+    let amt=riskBudget/b.risk*b.c;amt=Math.min(amt,capital*LM.maxPct/100);
+    if(b.row)amt=Math.min(amt,Math.max(0,(LM.maxPct/100-b.row.w/100)*capital));
+    if(LM.maxOrder>0)amt=Math.min(amt,LM.maxOrder);amt=Math.min(amt,left);b.amt=amt>=10?amt:0;left-=b.amt}
   const shown=top.filter(b=>b.amt>0||hyp||cash<=0);
   // البيع
   const sells=[];
@@ -1559,7 +1571,7 @@ function renderRecs(){
     h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},h('h2',null,'التوصيات: ماذا تفعل الآن'),h('span',{class:'muted small'},'يتجدد تلقائياً · '+fmtT(Date.now(),36e5).slice(-5))),
     h('p',{class:'muted small',style:'margin:6px 0 10px'},'يفحص التطبيق كل العملات (وليس محفظتك فقط): المؤشرات الفنية، قراءة الشارت بالبنية والدعم والمقاومة والدايفرجنس والحجم، توافق الأطر الزمنية، الأخبار المسجلة (التلقائية واليدوية)، وحركة الحيتان. ثم يرتب الفرص ويحسب المبلغ والكمية والوقف والأهداف من نقدك ومحفظتك ومخاطرة 1% للصفقة.'),
     h('div',{class:'tiles'},
-      h('div',{class:'tile u'},h('small',null,'نقدك المتاح'),h('b',{class:'mono'},B.hyp?'—':'$'+fn(B.cash,0)),h('span',{class:'st muted'},B.hyp?'سجّل نقدك في محفظتي':'ميزانية الشراء '+'$'+fn(B.budget,0)+' (70%)')),
+      h('div',{class:'tile u'},h('small',null,'نقدك المتاح'),h('b',{class:'mono'},B.hyp?'—':'$'+fn(B.cash,0)),h('span',{class:'st muted'},B.hyp?'سجّل نقدك في محفظتي':'ميزانية الشراء '+'$'+fn(B.budget,0)+' ('+(100-limits().buf)+'%)')),
       h('div',{class:'tile'},h('small',null,'فرص شراء'),h('b',{class:'mono'},B.buys.length),h('span',{class:'st muted'},'مرتبة حسب القوة')),
       h('div',{class:'tile d'},h('small',null,'توصيات بيع'),h('b',{class:'mono'},B.sells.length),h('span',{class:'st muted'},'من محفظتك')),
       h('div',{class:'tile'},h('small',null,'عملات تحت المراقبة'),h('b',{class:'mono'},B.watch.length),h('span',{class:'st muted'},'لم تكتمل شروطها')),
@@ -1576,6 +1588,12 @@ function renderRecs(){
         h('p',{style:'margin:4px 0'},'لم أضف ALGO وHBAR لأن إباحتهما جاءت من مواقع تجارية فقط ولم أجدهما في القائمة الرسمية. XRP وSOL وNEAR تعتبرها شركات الفحص (HalalScreener وغيرها) مباحة للشراء والاحتفاظ، فعاملتها كالمباحة، لكنها غير موجودة في القائمة الرسمية الماليزية فوسمتها «مباحة (حسب شركات الفحص)». وLuno استثنت XRP من قائمتها، والستيكينج عليها خلافي. BNB وDOGE وAVAX وTRX وSUI وTON وAPT وسمتها «غير مؤكدة»، وDOGE عملة ميم بلا استخدام حقيقي واضح فلا أنصح بها.'),
         h('p',{style:'margin:4px 0'},'قواعد ثابتة: شراء وبيع فوري فقط، بدون رافعة أو عقود آجلة أو إقراض بفائدة. الستيكينج مسألة خلافية ولا يدخل في التوصيات. العلماء مختلفون في العملات الرقمية عموماً، وكل قائمة هنا فحص فني وليست فتوى، فارجع لمن تثق به من أهل العلم.'),
         h('p',{style:'margin:4px 0'},'المصادر: ',h('a',{href:'https://www.sc.com.my/digital-assets',target:'_blank',rel:'noopener noreferrer'},'هيئة الأوراق المالية الماليزية'),' · ',h('a',{href:'https://guide.luno.com/hc/en-gb/articles/27884942915741-Which-crypto-assets-are-considered-Shariah-Compliant',target:'_blank',rel:'noopener noreferrer'},'Luno'),' · ',h('a',{href:'https://halalscreener.app/en/halal-crypto',target:'_blank',rel:'noopener noreferrer'},'HalalScreener'))))));
+  {const L=LS.get('mr.limits',{}),LM=limits(),save=(k,v)=>{const x=LS.get('mr.limits',{});x[k]=v;LS.set('mr.limits',x);renderRecs()};
+    const fld=(lab,k,val,ph,w)=>h('label',{class:'f'},lab,h('input',{type:k==='block'?'text':'number',min:0,step:'any',value:val,placeholder:ph,style:w||'',onchange:e=>save(k,e.target.value)}));
+    kids.push(h('div',{class:'card'},h('h2',null,'حدودك الشخصية'),
+      h('p',{class:'muted small',style:'margin:4px 0 10px'},'التوصيات لا تتجاوز هذه الحدود أبداً: لا يُقترح شراء يخرق الحد الأقصى للعملة أو الصفقة أو النقد الاحتياطي، ولا يُقترح أي عملة تمنعها.'),
+      h('div',{class:'form'},fld('أقصى نسبة لعملة واحدة من محفظتك (%)','maxPct',LM.maxPct,'25'),fld('نقد احتياطي لا تلمسه (%)','buf',LM.buf,'30'),fld('أقصى مبلغ للصفقة الواحدة ($، 0 = بلا حد)','maxOrder',LM.maxOrder,'0'),fld('عملات ممنوعة (فاصلة بينها)','block',L.block||'','مثال: DOT, ATOM')),
+      h('p',{class:'muted small',style:'margin:8px 0 0'},'الحالي: أقصى '+LM.maxPct+'% للعملة، نقد احتياطي '+LM.buf+'%'+(LM.maxOrder>0?'، أقصى صفقة $'+LM.maxOrder:'')+(LM.block.size?'، ممنوع: '+[...LM.block].join(' '):'')+'.')))}
   kids.push(h('details',{class:'card'},h('summary',{style:'cursor:pointer;color:var(--acc)'},'كيف أداء التوصيات تاريخياً؟ (اختبار على 17 شهراً)'),
     h('div',{class:'small',style:'margin-top:8px;line-height:1.9'},
       h('p',{style:'margin:4px 0'},'شغّلنا محرك التوصيات نفسه على بيانات ساعية حقيقية لـ 20 عملة (من يوليو 2025 إلى ديسمبر 2026)، كل 6 ساعات، وحاكينا الوقف والأهداف بعد حساب رسوم 0.1% لكل جهة.'),
@@ -1792,6 +1810,7 @@ window.addEventListener('hashchange',route);
 route();
 setupLive();
 setupNewsAuto();
+setTimeout(()=>{try{const m=S.pf.holds.filter(x=>!S.data[x.sym]).map(x=>x.sym);if(m.length)toast('عملات في محفظتك لم تعد مدعومة في البرنامج ولن تُحلَّل: '+[...new Set(m)].join(' ')+'. بياناتها محفوظة ولم تُحذف.','warn')}catch(e){}},4000);
 setupPX();
 (async()=>{if(await loadSnapshot()){CACHE.clear();if(!S.data[S.sym])S.sym='BTC';renderAll()}await refreshLive(false);connectWS(srcOrder()[0])})();
 </script>
