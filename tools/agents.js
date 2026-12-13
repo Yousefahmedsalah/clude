@@ -71,7 +71,47 @@ function step(st, P, t) {
   // مرجع المقارنة: شراء وحيازة متساوي على كل العملات من أول لحظة
   const B = st.bench; if (!B.base) B.base = {}; for (const s of syms) if (!B.base[s]) B.base[s] = px(s);
   let r = 0; for (const s of syms) r += px(s) / B.base[s]; if (new Date(t).getUTCHours() % 4 === 0) B.eq.push([t, +(START * r / syms.length).toFixed(2)]);
+  if (st.team) teamStep(st, P, I, t, s => ({ K: P[s].K, i: I[s], E50: P[s].E50, E200: P[s].E200, btcUp, rank: order.indexOf(s) + 1, ret7: ret7[s] }), btcUp, ret7);
   st.t = t; return true;
+}
+
+
+// ---------- حساب «الفريق»: يتداول فقط عند اتفاق الوكلاء + فلاتر تحليل إضافية ----------
+const TEAM = { start: 1000, minVotes: 2, maxPos: 3, slot: 0.25, rr: 1.5, stopATR: 2.5, holdH: 72, cooldownH: 24 };
+function newTeam(t0) { return { cash: TEAM.start, start: TEAM.start, pos: {}, trades: [], eq: [], t0, cool: {} }; }
+function teamStep(st, P, I, t, ctxOf, btcUp, ret7) {
+  const T = st.team; if (!T || t <= T.t0) return;
+  const px = s => P[s].K[I[s]][4];
+  // خروج
+  for (const s of Object.keys(T.pos)) {
+    if (!(s in I)) continue; const p = T.pos[s], K = P[s].K[I[s]]; let x = null, why = '';
+    if (K[3] <= p.stop) { x = Math.min(p.stop, K[1]); why = 'وقف خسارة'; }
+    else if (K[2] >= p.tp) { x = Math.max(p.tp, K[1]); why = 'الهدف'; }
+    else if ((t - p.t0) / 36e5 >= TEAM.holdH) { x = K[4]; why = 'وقف زمني 72س'; }
+    if (x != null) { const net = p.q * x * (1 - SLIP) * (1 - FEE); T.cash += net; T.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +x.toFixed(6), pnl: +(net - p.cost).toFixed(2), pct: +((net / p.cost - 1) * 100).toFixed(2), why, by: p.by, stop: p.stop, tp: p.tp }); T.cool[s] = t; delete T.pos[s]; }
+  }
+  // دخول: تصويت الوكلاء
+  const btc24 = I.BTC ? P.BTC.K[I.BTC][4] / P.BTC.K[I.BTC - 24][4] - 1 : 0;
+  const cand = [];
+  for (const s of Object.keys(I)) {
+    if (T.pos[s] || (T.cool[s] && t - T.cool[s] < TEAM.cooldownH * 36e5)) continue;
+    const ctx = ctxOf(s), by = Object.keys(AGENTS).filter(k => AGENTS[k].entry(ctx)); if (by.length < TEAM.minVotes) continue;
+    const i = I[s], K = P[s].K, cl = K.map(x => x[4]), r = rsi(cl, 14, i);
+    // تحليل إضافي (دروس الاختبار التاريخي): لا مطاردة بعد صعود >10% أسبوع، لا تشبّع شراء، لا دخول وبيتكوين ينهار
+    if (ret7[s] > 0.10 || r >= 74 || btc24 <= -0.05) continue;
+    const a = atr(K, 14, i), e = px(s) * (1 + SLIP), stop = e - a * TEAM.stopATR, tp = e + (e - stop) * TEAM.rr;
+    if ((e - stop) / e < 0.006) continue; // وقف ضيق جداً = ضجيج
+    cand.push({ s, by, stop, tp, e, score: by.length * 10 + (ret7[s] > 0 ? 1 : 0) });
+  }
+  cand.sort((a, b) => b.score - a.score);
+  let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
+  for (const c of cand) {
+    if (Object.keys(T.pos).length >= TEAM.maxPos) break;
+    const amt = Math.min(T.cash, eq * TEAM.slot); if (amt < 20) break;
+    const q = amt * (1 - FEE) / c.e; T.cash -= amt; T.pos[c.s] = { q, e: c.e, cost: amt, t0: t, stop: c.stop, tp: c.tp, by: c.by };
+  }
+  eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
+  if (new Date(t).getUTCMinutes() === 0) T.eq.push([t, +eq.toFixed(2)]);
 }
 
 function summary(st) {
@@ -100,13 +140,14 @@ async function fetchK(sym) {
   const P = prep(H);
   const ref = P.BTC; if (!ref) { console.error('no BTC data'); process.exit(1); }
   let st = (!replay && fs.existsSync(STATE)) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : newState();
+  if (!st.team) st.team = newTeam(replay ? ref.K[ref.K.length - 1501][0] : ref.K[ref.K.length - 1][0]);
   const times = ref.K.map(x => x[0]).filter(t => t > st.t);
   const from = replay ? times.length - 1500 : 0;
   let n = 0; for (let j = Math.max(0, from); j < times.length; j++) if (step(st, P, times[j])) n++;
   for (const k in st.agents) { const A = st.agents[k]; A.trades = A.trades.slice(-300); A.eq = A.eq.slice(-1500); }
-  st.bench.eq = st.bench.eq.slice(-1500); st.upd = Date.now(); st.summary = summary(st);
+  st.bench.eq = st.bench.eq.slice(-1500); st.team.trades = st.team.trades.slice(-300); st.team.eq = st.team.eq.slice(-1500); st.upd = Date.now(); st.summary = summary(st);
   st.agentInfo = Object.fromEntries(Object.entries(AGENTS).map(([k, v]) => [k, { name: v.name, desc: v.desc }]));
-  console.log(`processed ${n} candles`); console.table(st.summary);
+  console.log(`processed ${n} candles`); console.table(st.summary); { const T = st.team; let e = T.cash; for (const k in T.pos) e += T.pos[k].cost; console.log('TEAM trades', T.trades.length, 'wins', T.trades.filter(x => x.pnl > 0).length, 'open', Object.keys(T.pos).length, 'cash', T.cash.toFixed(0), 'pnl closed', T.trades.reduce((a, x) => a + x.pnl, 0).toFixed(1)); }
   if (replay) fs.writeFileSync(path.join(ROOT, 'data', 'agents-replay.json'), JSON.stringify(st.summary, null, 1));
   else { fs.writeFileSync(STATE, JSON.stringify(st)); }
 })();
