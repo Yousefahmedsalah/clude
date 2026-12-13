@@ -24,10 +24,10 @@ if(process.env.TEST==='1'){(async()=>{const r=await fetch('https://ntfy.sh/'+TOP
     for(const x of B.buys)if(x.conv>=45&&x.conf!=='منخفضة')r.push({k:'buy:'+x.sym,t:'فرصة شراء: '+x.sym+' (قوة '+x.conv+'). افتح الموقع للتفاصيل.',pri:4});
     const dn=Object.keys(S.data).filter(k=>retOver(k,24)<=-.05).length,tot=Object.keys(S.data).length;if(dn>=tot*.6)r.push({k:'breadth',t:'نزول قوي في السوق: '+dn+' من '+tot+' عملة نازلة 5% أو أكثر خلال 24 ساعة.',pri:5});
     const bt=retOver('BTC',24);if(isFinite(bt)&&bt<=-.06)r.push({k:'btc',t:'تحذير: البيتكوين نازل '+(bt*100).toFixed(1)+'% خلال 24 ساعة.',pri:5});
-    const live=Object.values(S.data).filter(d=>d.src==='live').length;return {r,live}},PF);
+    const live=Object.values(S.data).filter(d=>d.src==='live').length;return {r,live,buys:B.buys.map(x=>({sym:x.sym,c:x.c,stop:x.stop,t1:x.t1,t2:x.t2,conv:x.conv,conf:x.conf}))}},PF);
   console.log('live coins',out.live,'alerts',out.r.length);
   const now=Date.now();
   for(const a of out.r){if(seen[a.k]&&now-seen[a.k]<(a.ttl||6)*36e5)continue;seen[a.k]=now;
     if(TOPIC){await fetch('https://ntfy.sh/'+TOPIC,{method:'POST',body:a.t,headers:{Title:'Crypto Observatory',Priority:String(a.pri),Tags:'chart_with_upwards_trend'}});console.log('sent',a.k)}else console.log('would send',a.t)}
-  fs.mkdirSync('state',{recursive:true});fs.writeFileSync(STATE,JSON.stringify(seen));
+  fs.mkdirSync('state',{recursive:true});fs.writeFileSync(STATE,JSON.stringify(seen));fs.writeFileSync('state/recs.json',JSON.stringify({ts:Date.now(),live:out.live,buys:out.live>=5?out.buys:[]}));
   await b.close();srv.close()})().catch(e=>{console.error(e);process.exit(1)});

@@ -25,3 +25,11 @@ jobs:
           PORTFOLIO_JSON: ${{ secrets.PORTFOLIO_JSON }}
           TEST: ${{ github.event.inputs.test }}
           NTFY_TOPIC: mr-9dc1b104f679b7dd821988b4
+      # تنفيذ توصيات الموقع بمال حقيقي: يعمل فقط لو LIVE_ENABLED=1 ومفاتيح BINANCE_*. غير ذلك = إشعارات تجريبية فقط.
+      - run: node tools/live.js
+        env:
+          LIVE_ENABLED: ${{ vars.LIVE_ENABLED }}
+          LIVE_BUDGET: ${{ vars.LIVE_BUDGET }}
+          BINANCE_KEY: ${{ secrets.BINANCE_KEY }}
+          BINANCE_SECRET: ${{ secrets.BINANCE_SECRET }}
+          NTFY_TOPIC: mr-9dc1b104f679b7dd821988b4
