@@ -303,6 +303,7 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
       <label class="f">العملة<select id="pSym"></select></label>
       <label class="f">المبلغ المستثمر ($)<input type="number" id="pAmt" min="1" step="any" required placeholder="500"></label>
       <label class="f">سعر شرائي (اتركه فارغاً لسعر اليوم)<input type="number" id="pAvg" min="0" step="any"></label>
+      <label class="f" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="pDeduct" checked style="width:20px;height:20px"><span class="small">اخصم المبلغ من رصيدي النقدي</span></label>
       <button class="btn pri" type="submit">أضف للمحفظة</button>
     </form>
   </div>
@@ -980,7 +981,12 @@ function setupPortfolio(){
   $('pfForm').addEventListener('submit',e=>{e.preventDefault();const sym=$('pSym').value,amt=+$('pAmt').value,px=lastPx(sym),avg=+$('pAvg').value>0?+$('pAvg').value:px;if(!(amt>0&&avg>0))return;
     const ex=S.pf.holds.find(x=>x.sym===sym);const qty=amt/avg;
     if(ex){const q=ex.qty+qty;ex.avg=(ex.qty*ex.avg+qty*avg)/q;ex.qty=q}else S.pf.holds.push({id:uid(),sym,qty,avg});
-    savePF();$('pAmt').value='';$('pAvg').value='';renderAll()});
+    let note='';
+    if($('pDeduct')&&$('pDeduct').checked){const cash=+S.pf.cash||0,take=Math.min(cash,amt);S.pf.cash=Math.max(0,cash-take);
+      note=take>=amt-1e-9?'وخُصم '+usd(amt)+' من رصيدك النقدي (المتبقي '+usd(S.pf.cash)+').':'نقدك كان '+usd(cash)+' فقط، فخُصم كله ولم يكفِ لكامل المبلغ. عدّل رصيدك النقدي إن كان غير دقيق.'}
+    LS.set('mr.pdeduct',!!($('pDeduct')&&$('pDeduct').checked));
+    savePF();$('pAmt').value='';$('pAvg').value='';renderAll();toast('أضفت '+sym+' بمبلغ '+usd(amt)+' للمحفظة'+(note?' '+note:'.'),note.startsWith('نقدك')?'warn':'u')});
+  if($('pDeduct'))$('pDeduct').checked=LS.get('mr.pdeduct',true)!==false;
   $('pfAI').onclick=()=>{const P=pfAnalyze();if(!P.rows.length){$('pfAIOut').textContent='أضف عملة واحدة على الأقل أولاً.';return}
     const L=P.rows.map(r=>`${r.p.sym}: استثمار ${usd(r.p.qty*r.p.avg)} بسعر ${fp(r.p.avg)}، السعر الآن ${fp(r.px)} (${fpc(r.pnl)})، وزنها ${r.w.toFixed(0)}%، توصية الأداة: ${r.act}، وقف مقترح ${fp(r.stop)}، أهداف ${fp(r.tp1)} / ${fp(r.tp2)}\n${ctxText(r.p.sym)}`).join('\n---\n');
     aiText(`أنت مستشار محافظ استثمارية حذر. المستخدم يملك نقداً ${usd(P.cash)} وعملات رقمية. أعطِ خطة عملية: ماذا يبيع أو يخفف أو يعزز ومتى وبأي مبلغ، وأين يضع الوقف، وما الذي يلغي الخطة، وكيف يوزع المخاطرة. ركّز على المخاطرة وحماية رأس المال، ولا تخترع أسعاراً أو أخباراً غير مذكورة. إذا كانت البيانات تجريبية فنبّه لذلك.\n\nالمحفظة (إجمالي ${usd(P.total)}):\n${L}\n\n${STYLE_RULES}`,$('pfAIOut'),{modelTier:'complex'})};
