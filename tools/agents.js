@@ -31,6 +31,14 @@ const AGENTS = {
     exit: c => !c.btcUp || c.rank > 4 },
 };
 
+
+// دعم مخفّف: وكيل «لا يعترض» على العملة بشروط أخف من إشارته الكاملة
+const SUPPORT = {
+  trend: c => { const { K, i, E50 } = c; return K[i][4] > E50[i]; },
+  meanrev: c => rsi(c.K.map(x => x[4]), 14, c.i) < 40,
+  breakout: c => { const { K, i } = c; let hh = 0; for (let j = i - 24; j < i; j++) hh = Math.max(hh, K[j][2]); return K[i][4] > hh * 0.99; },
+  momentum: c => c.rank <= 5 && c.ret7 > -0.05,
+};
 // ---------- المحرك ----------
 function newState() { const a = {}; for (const k in AGENTS) a[k] = { cash: START, pos: {}, trades: [], eq: [] }; return { start: START, t: 0, agents: a, bench: { eq: [] }, v: 1 }; }
 
@@ -77,7 +85,8 @@ function step(st, P, t) {
 
 
 // ---------- حساب «الفريق»: يتداول فقط عند اتفاق الوكلاء + فلاتر تحليل إضافية ----------
-const TEAM = { start: 1000, minVotes: 2, maxPos: 3, slot: 0.25, rr: 1.5, stopATR: 2.5, holdH: 72, cooldownH: 24 };
+const TEAM = { start: 1000, minVotes: 2, // إشارة كاملة من وكيل + دعم مخفّف من وكيل آخر على الأقل
+    maxPos: 3, slot: 0.25, rr: 1.5, stopATR: 2.5, holdH: 72, cooldownH: 24 };
 function newTeam(t0) { return { cash: TEAM.start, start: TEAM.start, pos: {}, trades: [], eq: [], t0, cool: {} }; }
 function teamStep(st, P, I, t, ctxOf, btcUp, ret7) {
   const T = st.team; if (!T || t <= T.t0) return;
@@ -95,13 +104,14 @@ function teamStep(st, P, I, t, ctxOf, btcUp, ret7) {
   const cand = [];
   for (const s of Object.keys(I)) {
     if (T.pos[s] || (T.cool[s] && t - T.cool[s] < TEAM.cooldownH * 36e5)) continue;
-    const ctx = ctxOf(s), by = Object.keys(AGENTS).filter(k => AGENTS[k].entry(ctx)); if (by.length < TEAM.minVotes) continue;
+    const ctx = ctxOf(s), full = Object.keys(AGENTS).filter(k => AGENTS[k].entry(ctx)); if (!full.length) continue;
+    const by = full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](ctx))); if (by.length < TEAM.minVotes) continue;
     const i = I[s], K = P[s].K, cl = K.map(x => x[4]), r = rsi(cl, 14, i);
     // تحليل إضافي (دروس الاختبار التاريخي): لا مطاردة بعد صعود >10% أسبوع، لا تشبّع شراء، لا دخول وبيتكوين ينهار
     if (ret7[s] > 0.10 || r >= 74 || btc24 <= -0.05) continue;
     const a = atr(K, 14, i), e = px(s) * (1 + SLIP), stop = e - a * TEAM.stopATR, tp = e + (e - stop) * TEAM.rr;
     if ((e - stop) / e < 0.006) continue; // وقف ضيق جداً = ضجيج
-    cand.push({ s, by, stop, tp, e, score: by.length * 10 + (ret7[s] > 0 ? 1 : 0) });
+    cand.push({ s, by, stop, tp, e, score: full.length * 20 + by.length * 10 + (ret7[s] > 0 ? 1 : 0) });
   }
   cand.sort((a, b) => b.score - a.score);
   let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
