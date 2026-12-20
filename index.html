@@ -1472,6 +1472,11 @@ function mkCand(sym,row){
     const pos=ev.filter(x=>x[0]).length;let conf=pos>=6?'عالية':pos>=4?'متوسطة':'منخفضة';
     if((K.div&&K.div.t==='bear')||NS.s<-.6){if(conf==='عالية')conf='متوسطة'}
     return {sym,d,K,R,NS,WS,c,atr,conv,pos,tot:ev.length,conf,row:row||null,ev,f}}
+/* مقاومة قريبة + انعكاس يومي مبكر (مختبَران على 16 شهراً: tools/backtest-recs.js) */
+function earlyRev(sym,K){try{const Ad=getA(sym,24),i=Ad.n-1;if(i<5||isNaN(Ad.e20[i])||isNaN(Ad.e20[i-3]))return false;return Ad.C[i].c>Ad.e20[i]&&Ad.e20[i]>Ad.e20[i-3]&&(K.bos>0||K.struct==='up')}catch(e){return false}}
+function recStop(o){const {K,R,c,atr}=o;if(!R.plan)return NaN;let stop=(K.chartStop<c-.8*atr&&K.chartStop>c-4*atr)?K.chartStop:R.plan.stop;if(stop>=c)stop=c-1.5*atr;return stop}
+function headroomOf(o){const st=recStop(o),R=o.R,risk=o.c-st;if(!(risk>0)||!R.res)return {h:99,strong:false};return {h:(R.res.p-o.c)/risk,strong:R.res.n>=2,p:R.res.p}}
+const HEAD_MIN=.95,R7_MAX=.12;
 function buyGate(o,LM){
   LM=LM||limits();const {K,R,c,atr}=o,F=[],bearDiv=K.div&&K.div.t==='bear',supBroken=K.tl.sup&&c<K.tl.sup.at;
   if(!o.row&&halOnly()&&!['sc','dis'].includes(halOf(o.sym)))F.push('العملة مخفية بفلتر «المباحة فقط» (يمكنك إيقافه من صفحة التوصيات).');
@@ -1485,8 +1490,9 @@ function buyGate(o,LM){
   if(K.bos<0)F.push('كسر هيكلي هابط في الشارت.');
   if((bearDiv||supBroken)&&o.conv<45)F.push(bearDiv?'دايفرجنس بيعي (الزخم يضعف).':'السعر كسر خط الدعم الصاعد.');
   const pc=pxCheck(o.sym);if(pc.status==='bad')F.push('فرق كبير في السعر بين المصادر ('+pc.mx.toFixed(1)+'%)، تحقق قبل أي قرار.');
-  const r7=retOver(o.sym,168);if(isFinite(r7)&&r7>.10)F.push('صعدت '+(r7*100).toFixed(0)+'% في 7 أيام: لا نطارد الصعود، وننتظر تصحيحاً.');
-  const dOk=tfOptions(o.sym).some(x=>x.f===24),dTs=dOk?trendSign(getA(o.sym,24)):1;if(dTs<=0)F.push('الاتجاه اليومي '+(dTs<0?'هابط':'غير محسوم')+': ننتظر سعراً فوق EMA50 اليومي وEMA20 فوقها.');
+  const r7=retOver(o.sym,168);if(isFinite(r7)&&r7>R7_MAX)F.push('صعدت '+(r7*100).toFixed(0)+'% في 7 أيام: لا نطارد الصعود، وننتظر تصحيحاً.');
+  const dOk=tfOptions(o.sym).some(x=>x.f===24),dTs=dOk?trendSign(getA(o.sym,24)):1;if(dTs<=0&&!earlyRev(o.sym,K))F.push('الاتجاه اليومي '+(dTs<0?'هابط':'غير محسوم')+': ننتظر سعراً فوق EMA50 اليومي وEMA20 فوقها (أو بداية انعكاس صاعد مبكر: إغلاق يومي فوق EMA20 وميلها صاعد مع هيكل 4س صاعد).');
+  {const hd=headroomOf(o);if(hd.strong&&hd.h<HEAD_MIN)F.push('مقاومة قوية قريبة عند '+fp(hd.p)+' (على بعد '+hd.h.toFixed(2)+'R فقط من الدخول): ننتظر اختراقها.')}
   if(o.row&&o.row.w>=LM.maxPct)F.push('وزنها في محفظتك '+o.row.w.toFixed(0)+'% وهو بلغ حدك الأقصى '+LM.maxPct+'%.');
   return F}
 function buildRecs(){
@@ -1501,18 +1507,18 @@ function buildRecs(){
     const okSig=o.conv>=28&&K.cs>=10&&R.plan&&R.plan.dir>0&&K.rsi<74&&K.conf>=0&&R.agree>=.5&&K.bos>=0&&((!bearDiv&&!supBroken)||o.conv>=45);
     if(!okSig)continue;
     const r7=retOver(o.sym,168),dOk=tfOptions(o.sym).some(x=>x.f===24),dTs=dOk?trendSign(getA(o.sym,24)):1;
-    if(isFinite(r7)&&r7>.10){o.block='صعدت '+(r7*100).toFixed(0)+'% خلال 7 أيام: لا نطارد الصعود، ننتظر تصحيحاً يرجّعها تحت +10% أسبوعياً أو نحو الدعم.';continue}
-    if(dTs<=0){o.block='الإشارة على 4 ساعات إيجابية لكن الاتجاه اليومي '+(dTs<0?'هابط':'غير محسوم')+': ننتظر أن يصير الاتجاه اليومي صاعداً (السعر فوق EMA50 اليومي وEMA20 فوقها).';continue}
+    if(isFinite(r7)&&r7>R7_MAX){o.block='صعدت '+(r7*100).toFixed(0)+'% خلال 7 أيام: لا نطارد الصعود، ننتظر تصحيحاً يرجّعها تحت +'+(R7_MAX*100)+'% أسبوعياً أو نحو الدعم.';continue}
+    o.early=false;if(dTs<=0){if(earlyRev(o.sym,K))o.early=true;else{o.block='الإشارة على 4 ساعات إيجابية لكن الاتجاه اليومي '+(dTs<0?'هابط':'غير محسوم')+': ننتظر أن يصير الاتجاه اليومي صاعداً (السعر فوق EMA50 اليومي وEMA20 فوقها)، أو بداية انعكاس مبكر.';continue}}
     if(o.row&&o.row.w>=LM.maxPct)continue;
     let stop=(K.chartStop<c-.8*atr&&K.chartStop>c-4*atr)?K.chartStop:R.plan.stop;
     if(stop>=c)stop=c-1.5*atr;
     const risk=c-stop,t1=c+1.5*risk,t2=c+2.5*risk,t3=c+4*risk,rr=(t2-c)/risk;
-    if(rr<1.5)continue;
+    {const hd=headroomOf(o);if(hd.strong&&hd.h<HEAD_MIN){o.block='مقاومة قوية قريبة عند '+fp(hd.p)+' (على بعد '+hd.h.toFixed(2)+'R فقط): ننتظر اختراقها قبل الدخول.';continue}}
     buys.push(Object.assign(o,{stop,risk,t1,t2,t3,rr}))}
   buys.sort((a,b)=>b.conv-a.conv);
   const top=buys.slice(0,5);const bf=1-LM.buf/100;let budget=hyp?capital*bf:cash*bf,left=budget;const reserve=hyp?capital*(1-bf):cash-budget;
   for(const b of top){
-    const riskBudget=capital*.01*(b.conf==='عالية'?1:b.conf==='متوسطة'?.7:.4);
+    const riskBudget=capital*.01*(b.conf==='عالية'?1:b.conf==='متوسطة'?.7:.4)*(b.early?.7:1);
     let amt=riskBudget/b.risk*b.c;amt=Math.min(amt,capital*LM.maxPct/100);
     if(b.row)amt=Math.min(amt,Math.max(0,(LM.maxPct/100-b.row.w/100)*capital));
     if(LM.maxOrder>0)amt=Math.min(amt,LM.maxOrder);amt=Math.min(amt,left);b.amt=amt>=10?amt:0;left-=b.amt}

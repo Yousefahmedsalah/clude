@@ -20,8 +20,8 @@ const AGENTS = {
   trend: { name: 'تتبّع الاتجاه', desc: 'يشتري لما السعر فوق EMA50 وهي فوق EMA200 مع شمعة صاعدة؛ يخرج لو كسر EMA50 أو وقف متحرك 3×ATR',
     entry: c => { const { K, i, E50, E200 } = c, cl = K[i][4]; return cl > E50[i] && E50[i] > E200[i] && cl > K[i - 24][4] && rsi(K.map(x => x[4]), 14, i) < 72 ? { stopATR: 3 } : null; },
     exit: c => c.K[c.i][4] < c.E50[c.i] },
-  meanrev: { name: 'ارتداد من القاع', desc: 'يشتري لما RSI<28 والسعر تحت حزام بولينجر السفلي؛ يخرج عند RSI>50 أو بعد 48 ساعة أو وقف 2.5×ATR',
-    entry: c => { const { K, i } = c, cl = K.map(x => x[4]); const m = sma(cl, 20, i), s = sd(cl, 20, i); return rsi(cl, 14, i) < 28 && cl[i] < m - 2 * s ? { stopATR: 2.5, maxHold: 48 } : null; },
+  meanrev: { name: 'ارتداد من القاع', desc: 'يشتري لما RSI<28 والسعر تحت حزام بولينجر السفلي مع شمعة تأكيد (خضراء أو ذيل سفلي طويل)؛ يخرج عند RSI>50 أو بعد 48 ساعة أو وقف 2.5×ATR',
+    entry: c => { const { K, i } = c, cl = K.map(x => x[4]); const m = sma(cl, 20, i), s = sd(cl, 20, i); return rsi(cl, 14, i) < 28 && cl[i] < m - 2 * s && (K[i][4] > K[i][1] || (Math.min(K[i][1], K[i][4]) - K[i][3]) >= 0.5 * (K[i][2] - K[i][3])) ? { stopATR: 2.5, maxHold: 48 } : null; }, // شمعة تأكيد خضراء بدل شراء السكين الساقطة
     exit: c => rsi(c.K.map(x => x[4]), 14, c.i) > 50 },
   breakout: { name: 'اختراق بحجم', desc: 'يشتري لما السعر يكسر أعلى 48 ساعة بحجم >1.5× المتوسط؛ وقف متحرك 2×ATR',
     entry: c => { const { K, i } = c; let hh = 0, v = 0; for (let j = i - 48; j < i; j++) { hh = Math.max(hh, K[j][2]); v += K[j][5]; } v /= 48; return K[i][4] > hh && K[i][5] > 1.5 * v ? { stopATR: 2 } : null; },
