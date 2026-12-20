@@ -1,0 +1,14 @@
+name: probe
+on: workflow_dispatch
+permissions:
+  contents: read
+  models: read
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          H="Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}"
+          echo "--catalog"; curl -s -m 20 -w "\n[%{http_code} %{content_type}]\n" -H "$H" -H "Accept: application/vnd.github+json" https://models.github.ai/catalog/models | head -c 400
+          echo "--min"; curl -s -m 30 -w "\n[%{http_code} %{content_type}]\n" -H "$H" -H "Content-Type: application/json" https://models.github.ai/inference/chat/completions -d '{"model":"openai/gpt-4o-mini","messages":[{"role":"user","content":"say hi"}]}' | head -c 400
+          echo "--min4.1"; curl -s -m 30 -w "\n[%{http_code} %{content_type}]\n" -H "$H" -H "Content-Type: application/json" https://models.github.ai/inference/chat/completions -d '{"model":"openai/gpt-4.1-mini","messages":[{"role":"user","content":"say hi"}]}' | head -c 400
