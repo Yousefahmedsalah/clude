@@ -2,13 +2,10 @@ name: probe
 on: workflow_dispatch
 permissions:
   contents: read
-  models: read
 jobs:
   p:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          H="Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}"
-          echo "--catalog"; curl -s -m 20 -w "\n[%{http_code} %{content_type}]\n" -H "$H" -H "Accept: application/vnd.github+json" https://models.github.ai/catalog/models | head -c 400
-          echo "--min"; curl -s -m 30 -w "\n[%{http_code} %{content_type}]\n" -H "$H" -H "Content-Type: application/json" https://models.github.ai/inference/chat/completions -d '{"model":"openai/gpt-4o-mini","messages":[{"role":"user","content":"say hi"}]}' | head -c 400
-          echo "--min4.1"; curl -s -m 30 -w "\n[%{http_code} %{content_type}]\n" -H "$H" -H "Content-Type: application/json" https://models.github.ai/inference/chat/completions -d '{"model":"openai/gpt-4.1-mini","messages":[{"role":"user","content":"say hi"}]}' | head -c 400
+          echo "--poll"; curl -s -m 60 -w "\n[%{http_code} %{content_type}]\n" -H "Content-Type: application/json" https://text.pollinations.ai/openai -d '{"model":"openai","messages":[{"role":"user","content":"Reply with JSON {\"a\":1}"}],"response_format":{"type":"json_object"}}' | head -c 500
+          echo "--gh"; curl -s -m 20 -w "\n[%{http_code}]\n" https://models.github.ai/ | head -c 200
