@@ -76,7 +76,8 @@ async function committee(coins, data, prev) {
   try {
     const r = await fetch('https://models.github.ai/inference/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) { console.log('AI committee unavailable', r.status); return prev || null; }
-    const j = await r.json(), c = JSON.parse(j.choices[0].message.content); const o = {};
+    const raw = await r.text(); let j; try { j = JSON.parse(raw); } catch (e) { console.log('AI non-JSON reply:', raw.slice(0, 200)); return prev || null; }
+    const txt = String(j.choices && j.choices[0] && j.choices[0].message.content || ''), m = txt.match(/\{[\s\S]*\}/); let c; try { c = JSON.parse(m ? m[0] : txt); } catch (e) { console.log('AI bad content:', txt.slice(0, 200)); return prev || null; } const o = {};
     for (const s of coins) { const x = c.coins && c.coins[s]; if (x && typeof x.aiScore === 'number') o[s] = { aiScore: Math.max(-100, Math.min(100, Math.round(x.aiScore))), verdictAr: String(x.verdictAr || '').slice(0, 160), catalystAr: String(x.catalystAr || '').slice(0, 160), riskAr: String(x.riskAr || '').slice(0, 160) }; }
     return { ts: Date.now(), model: body.model, headlines: H.length, coins: o };
   } catch (e) { console.log('AI committee error', e.message); return prev || null; }
