@@ -74,9 +74,11 @@ async function committee(coins, data, prev) {
   const sys = 'أنت لجنة من 3 محللين لسوق الكريبتو (الفوري فقط، بدون عقود أو رافعة): (1) محلل المحفزات الصعودية (2) محلل المخاطر والفخاخ (3) كبير المحللين الحكم. استخدم فقط الأرقام والعناوين المعطاة ولا تخترع أخباراً. أخرج JSON فقط بالشكل {"coins":{"SYM":{"aiScore":-100..100,"verdictAr":"جملة قصيرة","catalystAr":"أهم محفز من العناوين أو لا يوجد","riskAr":"أهم خطر"}}}';
   const body = { model: process.env.AI_MODEL || 'openai/gpt-4o-mini', temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: sys }, { role: 'user', content: 'الأرقام:\n' + brief + '\n\nعناوين حديثة:\n' + H.map(x => '- ' + x).join('\n') }] };
   try {
-    const r = await fetch('https://models.github.ai/inference/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) { console.log('AI committee unavailable', r.status); return prev || null; }
-    const raw = await r.text(); let j; try { j = JSON.parse(raw); } catch (e) { console.log('AI non-JSON reply:', raw.slice(0, 200)); return prev || null; }
+    let raw = '', j = null;
+    const eps = [['https://models.github.ai/inference/chat/completions', { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' }], ['https://models.github.ai/inference/chat/completions', { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'content-type': 'application/json' }], ['https://models.inference.ai.azure.com/chat/completions', { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' }]];
+    const models = [body.model, 'gpt-4o-mini'];
+    for (const [u, hd] of eps) { const b = Object.assign({}, body, { model: u.includes('azure') ? 'gpt-4o-mini' : body.model }); const r = await fetch(u, { method: 'POST', headers: hd, body: JSON.stringify(b) }); raw = await r.text(); console.log('AI try', u.slice(8, 40), r.status, r.headers.get('content-type'), raw.slice(0, 120).replace(/\n/g, ' ')); try { j = JSON.parse(raw); if (j.choices) break; } catch (e) { } j = null; }
+    if (!j) return prev || null;
     const txt = String(j.choices && j.choices[0] && j.choices[0].message.content || ''), m = txt.match(/\{[\s\S]*\}/); let c; try { c = JSON.parse(m ? m[0] : txt); } catch (e) { console.log('AI bad content:', txt.slice(0, 200)); return prev || null; } const o = {};
     for (const s of coins) { const x = c.coins && c.coins[s]; if (x && typeof x.aiScore === 'number') o[s] = { aiScore: Math.max(-100, Math.min(100, Math.round(x.aiScore))), verdictAr: String(x.verdictAr || '').slice(0, 160), catalystAr: String(x.catalystAr || '').slice(0, 160), riskAr: String(x.riskAr || '').slice(0, 160) }; }
     return { ts: Date.now(), model: body.model, headlines: H.length, coins: o };
