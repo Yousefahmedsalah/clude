@@ -7,5 +7,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "--poll"; curl -s -m 60 -w "\n[%{http_code} %{content_type}]\n" -H "Content-Type: application/json" https://text.pollinations.ai/openai -d '{"model":"openai","messages":[{"role":"user","content":"Reply with JSON {\"a\":1}"}],"response_format":{"type":"json_object"}}' | head -c 500
-          echo "--gh"; curl -s -m 20 -w "\n[%{http_code}]\n" https://models.github.ai/ | head -c 200
+          for m in '' ',"model":"openai-fast"' ',"model":"mistral"' ',"model":"gemini"'; do echo "--[$m]"; curl -s -m 60 -w "\n[%{http_code}]\n" -H "Content-Type: application/json" https://text.pollinations.ai/openai -d '{"messages":[{"role":"user","content":"Reply with only JSON {\"a\":1}"}]'"$m"'}' | head -c 300; done
+          echo "--models"; curl -s -m 20 https://text.pollinations.ai/models | head -c 600
