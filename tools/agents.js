@@ -65,7 +65,7 @@ function step(st, P, t) {
     }
     // 2) الدخول
     let eqNow = A.cash; for (const s in A.pos) eqNow += A.pos[s].q * (s in I ? px(s) : A.pos[s].e);
-    for (const s of syms) {
+    for (const s of order) {
       if (A.pos[s] || Object.keys(A.pos).length >= MAXPOS) continue;
       const i = I[s], ctx = { K: P[s].K, i, E50: P[s].E50, E200: P[s].E200, btcUp, rank: order.indexOf(s) + 1, ret7: ret7[s] };
       const sig = def.entry(ctx); if (!sig) continue;
@@ -85,7 +85,7 @@ function step(st, P, t) {
 
 
 // ---------- حساب «الفريق»: يتداول فقط عند اتفاق الوكلاء + فلاتر تحليل إضافية ----------
-const TEAM = { start: 1000, minVotes: 2, // إشارة كاملة من وكيل + دعم مخفّف من وكيل آخر على الأقل
+const TEAM = { volRef: 0.02, start: 1000, minVotes: 2, // إشارة كاملة من وكيل + دعم مخفّف من وكيل آخر على الأقل
     maxPos: 3, slot: 0.25, rr: 1.5, stopATR: 2.5, holdH: 72, cooldownH: 24 };
 function newTeam(t0) { return { cash: TEAM.start, start: TEAM.start, pos: {}, trades: [], eq: [], t0, cool: {} }; }
 function teamStep(st, P, I, t, ctxOf, btcUp, ret7) {
@@ -117,7 +117,8 @@ function teamStep(st, P, I, t, ctxOf, btcUp, ret7) {
   let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
   for (const c of cand) {
     if (Object.keys(T.pos).length >= TEAM.maxPos) break;
-    const amt = Math.min(T.cash, eq * TEAM.slot); if (amt < 20) break;
+    const f = Math.min(1.5, Math.max(0.4, TEAM.volRef / ((c.e - c.stop) / c.e))); // حجم أصغر للعملات المتذبذبة
+    const amt = Math.min(T.cash, eq * TEAM.slot * f); if (amt < 20) break;
     const q = amt * (1 - FEE) / c.e; T.cash -= amt; T.pos[c.s] = { q, e: c.e, cost: amt, t0: t, stop: c.stop, tp: c.tp, by: c.by };
   }
   eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);

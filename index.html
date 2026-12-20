@@ -554,7 +554,7 @@ function recommend(A){
   const WS=whaleScore(A);add('الحيتان',10,WS.s,WS.s>.6?'ميل لتجميع/شراء كبير':WS.s<-.6?'ميل لتصريف/بيع كبير':'نشاط الحيتان غير حاسم');
   const NS=newsScore(A.sym,A.C[i].t);add('الأخبار والقرارات',10,NS.s,NS.s>.6?'أخبار مسجلة داعمة':NS.s<-.6?'أخبار مسجلة ضاغطة':S.events.length?'أثر الأخبار المسجلة محدود الآن':'لم تسجل أخباراً بعد');
   const wt=F.reduce((a,f)=>a+f.w*2,0),score=F.reduce((a,f)=>a+f.w*f.s,0)/wt*100;
-  const sg=Math.sign(score)||1,agree=F.filter(f=>Math.abs(f.s)>.2).reduce((a,f)=>a+(Math.sign(f.s)===sg?f.w:0),0)/F.filter(f=>Math.abs(f.s)>.2).reduce((a,f)=>a+f.w,0||1);
+  const sg=Math.sign(score)||1,agree=F.filter(f=>Math.abs(f.s)>.2).reduce((a,f)=>a+(Math.sign(f.s)===sg?f.w:0),0)/F.filter(f=>Math.abs(f.s)>.2).reduce((a,f)=>a+f.w,0)||1;
   const label=score>=55?'شراء قوي':score>=15?'شراء':score>-15?'انتظار':score>-55?'بيع / تخفيف':'بيع قوي';
   const dir=score>=15?1:score<=-15?-1:0;
   let plan=null;
