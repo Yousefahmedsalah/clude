@@ -1,7 +1,7 @@
 // وكلاء تداول ورقي كمي (محاكاة فقط على 28 عملة فورية) — لا مفاتيح API ولا أموال حقيقية.
 // node tools/agents.js            -> تحديث الحالة من أسعار Binance الحية (يُستدعى كل ساعة)
+// node tools/agents.js --reset    -> تصفير جميع الوكلاء وحساب الفريق على ميزانية 500$ والبدء من اللحظة الحالية
 // node tools/agents.js --replay   -> إعادة تشغيل على بيانات data/*.json (أو HIST_DIR=hist للاختبار الكامل)
-// node tools/agents.js --init     -> تهيئة data/agents.json من لقطات data/*.json (آخر 1500 ساعة)
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
 const STATE = path.join(ROOT, 'data', 'agents.json');
@@ -9,7 +9,7 @@ const COINS = [
   'BTC','ETH','SOL','XRP','NEAR','ADA','LINK','DOT','LTC','XLM','ATOM','BCH','UNI','AVAX',
   'ALGO','HBAR','GRT','SUI','APT','ARB','OP','RENDER','FET','ICP','FIL','VET','STX','SEI'
 ];
-const START = 1000, FEE = 0.001, SLIP = 0.0005, MAXPOS = 4, ALPHA_MIN = 0.010;
+const START = 500, FEE = 0.001, SLIP = 0.0005, MAXPOS = 4, ALPHA_MIN = 0.010;
 
 // ---------- مؤشرات قياسية (SMA-seeded EMA + Wilder RSI/ATR) ----------
 function smaArr(a, p) {
@@ -173,7 +173,7 @@ const SUPPORT = {
 function newState() {
   const a = {};
   for (const k in AGENTS) a[k] = { cash: START, pos: {}, trades: [], eq: [], cool: {} };
-  return { start: START, t: 0, agents: a, bench: { eq: [] }, v: 2 };
+  return { start: START, t: 0, agents: a, bench: { eq: [] }, v: 3 };
 }
 
 // إدارة الخروج الموحدة المحققة إحصائياً: وقف 2.8×ATR4 + هدف 2.6×ATR4 + وقف متحرك متأخر بعد +2.0×ATR4 + وقف زمني 60س
@@ -186,7 +186,7 @@ function checkExit(p, K, t, holdH) {
   return null;
 }
 
-const TEAM = { volRef: 0.045, start: 1000, maxPos: 5, slot: 0.20, stopATR: 2.8, tpATR: 2.6, holdH: 60, cooldownH: 8 };
+const TEAM = { volRef: 0.045, start: START, maxPos: 5, slot: 0.20, stopATR: 2.8, tpATR: 2.6, holdH: 60, cooldownH: 8 };
 function newTeam(t0) { return { cash: TEAM.start, start: TEAM.start, pos: {}, trades: [], eq: [], t0, cool: {} }; }
 
 function step(st, P, t) {
@@ -294,7 +294,11 @@ function summary(st) {
     };
   }
   const b = st.bench.eq;
-  out.bench = { name: 'شراء وحيازة (مرجع 28 عملة)', ret: b.length ? +((b[b.length - 1][1] / START - 1) * 100).toFixed(1) : 0 };
+  out.bench = {
+    name: 'شراء وحيازة (مرجع 28 عملة)',
+    equity: b.length ? b[b.length - 1][1] : START,
+    ret: b.length ? +((b[b.length - 1][1] / START - 1) * 100).toFixed(1) : 0
+  };
   return out;
 }
 
@@ -312,10 +316,13 @@ async function fetchK(sym) {
 }
 
 (async () => {
-  const replay = process.argv.includes('--replay'), init = process.argv.includes('--init');
+  const replay = process.argv.includes('--replay'),
+        init = process.argv.includes('--init'),
+        reset = process.argv.includes('--reset'),
+        local = process.argv.includes('--local');
   const histDir = process.env.HIST_DIR || path.join(ROOT, 'data');
   let H = {};
-  if (replay || init) {
+  if (replay || init || local) {
     for (const s of COINS) {
       const fp = path.join(histDir, s + '.json');
       if (fs.existsSync(fp)) H[s] = JSON.parse(fs.readFileSync(fp, 'utf8'));
@@ -329,17 +336,29 @@ async function fetchK(sym) {
   }
   const P = prep(H);
   const ref = P.BTC; if (!ref) { console.error('no BTC data'); process.exit(1); }
-  let st = (!replay && !init && fs.existsSync(STATE)) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : null;
-  if (!st || st.v !== 2) st = newState();
-  const lookback = process.env.FULL_HIST === '1' ? ref.K.length : 1500;
-  if (!st.team) {
-    const idx0 = Math.max(500, ref.K.length - lookback - 1);
-    st.team = newTeam((replay || init || st.t === 0) ? ref.K[idx0][0] : ref.K[ref.K.length - 1][0]);
-  }
-  const times = ref.K.map(x => x[0]).filter(t => t > st.t);
-  const from = (replay || init || st.t === 0) ? Math.max(500, times.length - lookback) : 0;
+  let st = (!replay && !init && !reset && fs.existsSync(STATE)) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : null;
+  const fresh = !st || st.v !== 3;
+  if (fresh) st = newState();
   let n = 0;
-  for (let j = from; j < times.length; j++) if (step(st, P, times[j])) n++;
+  if ((reset || fresh) && !replay && !init) {
+    const tNow = ref.K[ref.K.length - 1][0];
+    st.t = tNow;
+    st.team = newTeam(tNow);
+    st.team.eq = [[tNow, TEAM.start]];
+    for (const k in st.agents) st.agents[k].eq = [[tNow, START]];
+    st.bench.base = {};
+    for (const s in P) st.bench.base[s] = P[s].K[P[s].K.length - 1][4];
+    st.bench.eq = [[tNow, START]];
+  } else {
+    const lookback = process.env.FULL_HIST === '1' ? ref.K.length : 1500;
+    if (!st.team) {
+      const idx0 = Math.max(500, ref.K.length - lookback - 1);
+      st.team = newTeam((replay || init || st.t === 0) ? ref.K[idx0][0] : ref.K[ref.K.length - 1][0]);
+    }
+    const times = ref.K.map(x => x[0]).filter(t => t > st.t);
+    const from = (replay || init || st.t === 0) ? Math.max(500, times.length - lookback) : 0;
+    for (let j = from; j < times.length; j++) if (step(st, P, times[j])) n++;
+  }
   for (const k in st.agents) { const A = st.agents[k]; A.trades = A.trades.slice(-300); A.eq = A.eq.slice(-1500); }
   st.bench.eq = st.bench.eq.slice(-1500);
   st.team.trades = st.team.trades.slice(-300);

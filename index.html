@@ -1907,7 +1907,7 @@ function salesCard(){
 
 /* ============ التداول التجريبي ============ */
 const PT_FEE=.001,PT_SLIP=.0005;
-const PT=LS.get('mr.paper',null)||{start:20,cash:20,pos:[],hist:[],eq:[],t0:Date.now()};
+const PT=LS.get('mr.paper',null)||{start:500,cash:500,pos:[],hist:[],eq:[],t0:Date.now()};
 const savePT=()=>LS.set('mr.paper',PT);
 const ptPx=s=>lastPx(s);
 function ptEquity(){return PT.cash+PT.pos.reduce((a,p)=>a+p.qty*(ptPx(p.sym)||0),0)}
@@ -1941,28 +1941,28 @@ function renderPaper(){
   const box=$('ptBody');if(!box)return;
   if(!AG.d&&AG.err<2&&!AG.busy){AG.busy=1;fetch('data/agents.json?'+Date.now()).then(r=>r.json()).then(j=>{AG.d=j;AG.busy=0;if(S.page==='paper')renderPaper()}).catch(()=>{AG.err++;AG.busy=0;if(S.page==='paper')renderPaper()})}
   const s=AG.d,kids=[];
-  kids.push(h('div',{class:'card'},h('h2',null,'🤖 الوكلاء الكميون (28 عملة فورية)'),h('p',{class:'muted small',style:'margin:6px 0 0'},'أربعة وكلاء كميين بأساليب متكاملة + حساب الفريق الكمي يشتغلون كل ساعة على GitHub على شموع 4 ساعات مغلقة. النتائج هنا محاكاة بأسعار حقيقية ورسوم وانزلاق سعري.')));
+  kids.push(h('div',{class:'card'},h('h2',null,'🤖 الوكلاء الكميون (28 عملة فورية · ميزانية $'+((s&&s.start)||500)+')'),h('p',{class:'muted small',style:'margin:6px 0 0'},'أربعة وكلاء كميين بأساليب متكاملة + حساب الفريق الكمي يبدأ كلٌّ منهم بميزانية $'+((s&&s.start)||500)+' من الصفر ويشتغلون كل ساعة على GitHub على شموع 4 ساعات مغلقة. النتائج هنا محاكاة أمامية بأسعار حقيقية ورسوم وانزلاق سعري.')));
   if(!s){kids.push(h('div',{class:'card muted'},AG.err>=2?'لا توجد بيانات بعد (تعمل فقط على رابط github.io): شغّل workflow «agents» من تبويب Actions.':'جارٍ التحميل…'))}
   else{const S2=s.summary,I=s.agentInfo,ks=Object.keys(I).sort((a,b)=>S2[b].ret-S2[a].ret);
     if(s.team){const T=s.team,pxn=y=>{const v=ptPx(y);return v>0?v:null};
       let eq=T.cash;for(const y in T.pos){const p=T.pos[y],c=pxn(y);eq+=p.q*(c||p.e)}
       const pl=eq-T.start,days=Math.min(4,(Date.now()-T.t0)/864e5),done=Date.now()-T.t0>=4*864e5,wins=T.trades.filter(x=>x.pnl>0).length,cl=T.trades.reduce((a,x)=>a+x.pnl,0);
-      kids.push(h('div',{class:'card'},h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},h('h2',null,'🤝 حساب الفريق الكمي (تجريبي)'),h('span',{class:'muted small'},done?'مستمر منذ '+Math.floor((Date.now()-T.t0)/864e5)+' يوماً':'اليوم '+Math.max(1,Math.ceil(days||0.01))+' من 4')),
+      kids.push(h('div',{class:'card'},h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},h('h2',null,'🤝 حساب الفريق الكمي (تجريبي)'),h('span',{class:'muted small'},done?'مستمر منذ '+Math.floor((Date.now()-T.t0)/864e5)+' يوماً':'اليوم '+Math.max(1,Math.ceil(days||0.01))+' من 4 (بداية جديدة)')),
         h('p',{class:'muted small',style:'margin:6px 0 10px'},'يعمل بالمحرك الكمي متعدد العوامل مع تأييد الوكلاء على شموع 4 ساعات مغلقة: تذبذب Garman-Klass + القوة النسبية المتبقية + كسر قمة 4س + تسارع الشراء الفوري، مع وقف 2.8×ATR وهدف +2.6×ATR ووقف متحرك بعد +2.0×ATR ووقف زمني 60 ساعة. بدون مال حقيقي.'),
         h('div',{class:'tiles'},h('div',{class:'tile '+(pl>=0?'u':'d')},h('small',null,'قيمة الحساب'),h('b',{class:'mono'},usd(eq)),h('span',{class:'st muted'},'من '+usd(T.start))),
           h('div',{class:'tile '+(pl>=0?'u':'d')},h('small',null,'الربح / الخسارة'),h('b',{class:'mono'},usd(pl)),h('span',{class:'st muted'},fpc(pl/T.start*100))),
           h('div',{class:'tile'},h('small',null,'صفقات مغلقة'),h('b',{class:'mono'},String(T.trades.length)),h('span',{class:'st muted'},wins+' رابحة ('+(T.trades.length?Math.round(wins/T.trades.length*100):0)+'%) · '+usd(cl))),
           h('div',{class:'tile'},h('small',null,'نقد متاح'),h('b',{class:'mono'},usd(T.cash)),h('span',{class:'st muted'},Object.keys(T.pos).length+' مراكز مفتوحة'))),
         h('h4',{style:'margin:12px 0 4px'},'المراكز المفتوحة'),
-        Object.keys(T.pos).length?h('div',{class:'list'},...Object.keys(T.pos).map(y=>{const p=T.pos[y],c=pxn(y)||p.e,v=p.q*c-p.cost;return h('div',{class:'item',style:'flex-wrap:wrap'},h('div',null,h('b',null,y),' ',h('span',{class:'muted small'},'دخول '+fp(p.e)+' · الآن '+fp(c)+' · وقف '+fp(p.stop)+' · هدف '+fp(p.tp)),h('div',{class:'muted small'},'الوكلاء المؤيدون: '+(p.by||[]).map(k=>(s.agentInfo[k]&&s.agentInfo[k].name)||k).join('، ')+' · '+fmtD(p.t0))),h('span',{class:'mono '+(v>=0?'up':'dn')},usd(v)+' ('+fpc(v/p.cost*100)+')'))})):h('div',{class:'muted small'},'لا مراكز مفتوحة الآن — بانتظار إشارة كمية مكتملة على إغلاق 4 ساعات.'),
+        Object.keys(T.pos).length?h('div',{class:'list'},...Object.keys(T.pos).map(y=>{const p=T.pos[y],c=pxn(y)||p.e,v=p.q*c-p.cost;return h('div',{class:'item',style:'flex-wrap:wrap'},h('div',null,h('b',null,y),' ',h('span',{class:'muted small'},'دخول '+fp(p.e)+' · الآن '+fp(c)+' · وقف '+fp(p.stop)+' · هدف '+fp(p.tp)),h('div',{class:'muted small'},'الوكلاء المؤيدون: '+(p.by||[]).map(k=>(s.agentInfo[k]&&s.agentInfo[k].name)||k).join('، ')+' · '+fmtD(p.t0))),h('span',{class:'mono '+(v>=0?'up':'dn')},usd(v)+' ('+fpc(v/p.cost*100)+')'))})):h('div',{class:'muted small'},'لا مراكز مفتوحة الآن — يبدأ الرصد من أول إغلاق شمعة 4 ساعات مكتملة الشروط.'),
         h('h4',{style:'margin:12px 0 4px'},'سجل الصفقات'),
         T.trades.length?h('div',{style:'overflow-x:auto'},h('table',{style:'width:100%;font-size:13px'},h('thead',null,h('tr',null,...['العملة','دخول','خروج','الربح','السبب','المؤيدون'].map(x=>h('th',{style:'text-align:right'},x)))),
-          h('tbody',null,...[...T.trades].reverse().slice(0,40).map(x=>h('tr',null,h('td',null,x.s),h('td',{class:'mono'},fp(x.e)),h('td',{class:'mono'},fp(x.x)),h('td',{class:'mono '+(x.pnl>=0?'up':'dn')},usd(x.pnl)+' ('+fpc(x.pct)+')'),h('td',null,x.why),h('td',{class:'muted small'},(x.by||[]).map(k=>(s.agentInfo[k]&&s.agentInfo[k].name)||k).join('، '))))))):h('div',{class:'muted small'},'لا صفقات مغلقة بعد.')))}
-    kids.push(h('div',{class:'card'},h('h2',null,'الترتيب'),h('div',{style:'overflow-x:auto'},h('table',{style:'width:100%;font-size:13px;margin-top:8px'},h('thead',null,h('tr',null,...['الوكيل','العائد','صفقات','نجاح','أقصى هبوط'].map(x=>h('th',{style:'text-align:right'},x)))),
-      h('tbody',null,...ks.map(k=>{const x=S2[k];return h('tr',null,h('td',null,x.name),h('td',{class:'mono '+(x.ret>=0?'up':'dn')},fpc(x.ret)),h('td',null,String(x.trades)),h('td',null,x.win+'%'),h('td',null,x.maxDD+'%'))}),h('tr',null,h('td',null,S2.bench.name),h('td',{class:'mono '+(S2.bench.ret>=0?'up':'dn')},fpc(S2.bench.ret)),h('td'),h('td'),h('td'))))),
+          h('tbody',null,...[...T.trades].reverse().slice(0,40).map(x=>h('tr',null,h('td',null,x.s),h('td',{class:'mono'},fp(x.e)),h('td',{class:'mono'},fp(x.x)),h('td',{class:'mono '+(x.pnl>=0?'up':'dn')},usd(x.pnl)+' ('+fpc(x.pct)+')'),h('td',null,x.why),h('td',{class:'muted small'},(x.by||[]).map(k=>(s.agentInfo[k]&&s.agentInfo[k].name)||k).join('، '))))))):h('div',{class:'muted small'},'لا صفقات مغلقة بعد (تم تصفير الحسابات لبدء اختبار حي جديد).')))}
+    kids.push(h('div',{class:'card'},h('h2',null,'الترتيب (ميزانية البداية '+usd(s.start||500)+' لكل وكيل)'),h('div',{style:'overflow-x:auto'},h('table',{style:'width:100%;font-size:13px;margin-top:8px'},h('thead',null,h('tr',null,...['الوكيل','الرصيد','العائد','صفقات','نجاح','أقصى هبوط'].map(x=>h('th',{style:'text-align:right'},x)))),
+      h('tbody',null,...ks.map(k=>{const x=S2[k];return h('tr',null,h('td',null,x.name),h('td',{class:'mono'},usd(x.equity!=null?x.equity:(s.start||500))),h('td',{class:'mono '+(x.ret>=0?'up':'dn')},fpc(x.ret)),h('td',null,String(x.trades)),h('td',null,x.win+'%'),h('td',null,x.maxDD+'%'))}),h('tr',null,h('td',null,S2.bench.name),h('td',{class:'mono'},S2.bench.equity!=null?usd(S2.bench.equity):'—'),h('td',{class:'mono '+(S2.bench.ret>=0?'up':'dn')},fpc(S2.bench.ret)),h('td'),h('td'),h('td'))))),
       h('div',{class:'muted small',style:'margin-top:8px'},'آخر تحديث: '+fmtD(s.upd))));
     for(const k of ks){const A=s.agents[k],ps=Object.keys(A.pos);
-      kids.push(h('div',{class:'card'},h('h2',null,I[k].name),h('p',{class:'muted small',style:'margin:4px 0'},I[k].desc),h('div',{class:'small'},'مراكز مفتوحة: '+(ps.length?ps.join('، '):'لا شيء')),
+      kids.push(h('div',{class:'card'},h('h2',null,I[k].name),h('p',{class:'muted small',style:'margin:4px 0'},I[k].desc),h('div',{class:'small'},'النقد المتاح: ',h('b',{class:'mono'},usd(A.cash)),' · مراكز مفتوحة: '+(ps.length?ps.join('، '):'لا شيء')),
         h('div',{class:'muted small',style:'margin-top:4px'},'آخر صفقات: '+(A.trades.slice(-4).reverse().map(t=>t.s+' '+fpc(t.pct)).join(' · ')||'—'))))}}
   kids.push(h('p',{class:'muted small'},'تنبيه: الأرقام أعلاه محاكاة آلية بشروط رسوم وانزلاق سعري واقعية وليست ضماناً للربح المستقبلي. أي تداول بمال حقيقي ينطوي على مخاطرة كاملة.'));
   box.replaceChildren(...kids)}
