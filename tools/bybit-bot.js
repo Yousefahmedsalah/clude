@@ -10,7 +10,7 @@
 
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
-const STATE_FILE = process.env.BYBIT_STATE_FILE || path.join(ROOT, '.bybit-state.json');
+const STATE_FILE = process.env.BYBIT_STATE_FILE || path.join(process.cwd(), '.bybit-state.json');
 
 const API_KEY = (process.env.BYBIT_API_KEY || '').trim();
 const API_SECRET = (process.env.BYBIT_API_SECRET || '').trim();
