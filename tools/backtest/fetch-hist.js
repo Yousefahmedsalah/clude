@@ -1,4 +1,4 @@
 // يجلب 14000 شمعة ساعة (14 طلب × 1000) لكل عملة من واجهة Binance العامة إلى hist/<SYM>.json بصيغة [t,o,h,l,c,v,tb]
-const fs=require('fs');const COINS=(process.env.COINS||'BTC,ETH,SOL,XRP,NEAR,ADA,LINK,DOT,LTC,XLM,ATOM,BCH,UNI').split(',');const DIR=process.env.HIST||'hist';fs.mkdirSync(DIR,{recursive:true});
+const fs=require('fs');const COINS=(process.env.COINS||'BTC,ETH,SOL,XRP,NEAR,ADA,LINK,DOT,LTC,XLM,ATOM,BCH,UNI,AVAX,ALGO,HBAR,GRT,SUI,APT,ARB,OP,RENDER,FET,ICP,FIL,VET,STX,SEI').split(',');const DIR=process.env.HIST||'hist';fs.mkdirSync(DIR,{recursive:true});
 (async()=>{for(const s of COINS){let end=Date.now(),all=[];for(let i=0;i<14;i++){const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${s}USDT&interval=1h&limit=1000&endTime=${end}`);const j=await r.json();if(!j.length)break;all=j.map(x=>[x[0],+x[1],+x[2],+x[3],+x[4],+x[5],+x[9]]).concat(all);end=j[0][0]-1}
  const seen=new Set();all=all.filter(k=>!seen.has(k[0])&&seen.add(k[0])).sort((a,b)=>a[0]-b[0]);fs.writeFileSync(`${DIR}/${s}.json`,JSON.stringify(all));console.log(s,all.length)}})();

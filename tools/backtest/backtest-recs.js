@@ -1,49 +1,199 @@
-// اختبار تاريخي لمحرك التوصيات (Walk-Forward بدون تسريب مستقبل).
-// 1) node tools/backtest/fetch-hist.js            -> يجلب 14000 شمعة ساعة لكل عملة إلى hist/ (Binance العامة)
-// 2) python3 -m http.server 8123 & ثم node tools/backtest/dump-features.js   -> يشغّل محرك index.html عند كل نقطة تاريخية ويحفظ f13.json
-// 3) node tools/backtest/backtest-recs.js          -> يحاكي الصفقات ويطبع Baseline مقابل التعديلات
-// اختبار تاريخي لمحرك التوصيات: يستخدم إخراج المحرك الفعلي (f13.json) + شموع hist لمحاكاة الصفقات
-const fs=require('fs');const rows=JSON.parse(fs.readFileSync((process.env.FEAT||'f13.json')));
-const H={};const IDX={};for(const f of fs.readdirSync((process.env.HIST||'hist'))){const s=f.replace('.json','');H[s]=JSON.parse(fs.readFileSync((process.env.HIST||'hist')+'/'+f));IDX[s]=new Map(H[s].map((k,i)=>[k[0],i]))}
-const FEE=.001,SLIP=.0005;
-// تجميع 4س ويومي (EMA20) بدون تسريب مستقبل
-const ema=(a,n)=>{const k=2/(n+1);let e=a[0];const o=[e];for(let i=1;i<a.length;i++){e=a[i]*k+e*(1-k);o.push(e)}return o};
-const AGG={};function agg(s,h){const key=s+h;if(AGG[key])return AGG[key];const K=H[s],B=[];let cur=null;for(const k of K){const b=Math.floor(k[0]/(h*36e5))*h*36e5;if(!cur||cur.t!==b){cur={t:b,c:k[4],h:k[2],l:k[3],o:k[1],n:0};B.push(cur)}cur.c=k[4];cur.h=Math.max(cur.h,k[2]);cur.l=Math.min(cur.l,k[3]);cur.n++}const cl=B.map(x=>x.c);return AGG[key]={B,e20:ema(cl,20),map:new Map(B.map((x,i)=>[x.t,i]))}}
-function ext4(s,T){const A=agg(s,4),i=A.map.get(Math.floor((T-1)/(4*36e5))*4*36e5);if(i==null||i<25)return NaN;return {e20:A.e20[i-(A.B[i].n<4?1:0)]}}
-function dayInfo(s,T){const A=agg(s,24);let i=A.map.get(Math.floor((T-1)/(24*36e5))*24*36e5);if(i==null)return null;if(A.B[i].n<24)i--;if(i<22)return null;return {c:A.B[i].c,e20:A.e20[i],e20p:A.e20[i-3]}}
-// محاكاة صفقة بقواعد التطبيق: 40% عند T1 ثم الوقف للتعادل، 30% عند T2، الباقي عند T3؛ وقف زمني 72س لو لم يتحقق T1
-function simTrade(s,T,c,stop,o){const K=H[s],i0=IDX[s].get(T);if(i0==null)return null;const e=c*(1+SLIP),risk=e-stop;if(!(risk>0))return null;
- const t1=e+1.5*risk,t2=e+2.5*risk,t3=e+4*risk;let q=1,pnl=0,stp=stop,d1=0,d2=0,tgt1=o.t1||t1;const end=Math.min(K.length-1,i0+(o.hold||72)*3);
- for(let j=i0;j<=Math.min(K.length-1,i0+168);j++){const k=K[j];
-  if(o.be&&!d1&&k[2]>=e+o.be*risk&&k[2]<tgt1)stp=Math.max(stp,e*1.003);
-  if(k[3]<=stp){const x=Math.min(stp,k[1]);pnl+=q*(x*(1-SLIP)*(1-FEE)/(e*(1+FEE))-1);q=0;break}
-  if(!d1&&k[2]>=tgt1){const f=.4;pnl+=f*(tgt1*(1-SLIP)*(1-FEE)/(e*(1+FEE))-1);q-=f;d1=1;stp=Math.max(stp,e*1.003)}
-  if(d1&&!d2&&k[2]>=t2){const f=.3;pnl+=f*(t2*(1-SLIP)*(1-FEE)/(e*(1+FEE))-1);q-=f;d2=1}
-  if(d2&&k[2]>=t3){pnl+=q*(t3*(1-SLIP)*(1-FEE)/(e*(1+FEE))-1);q=0;break}
-  if(!d1&&(j-i0)>=(o.hold||72)){pnl+=q*(k[4]*(1-SLIP)*(1-FEE)/(e*(1+FEE))-1);q=0;break}}
- if(q>0){const k=K[Math.min(K.length-1,i0+168)];pnl+=q*(k[4]*(1-SLIP)*(1-FEE)/(e*(1+FEE))-1)}
- return {pct:pnl*100,R:pnl*e/risk,exit:i0}}
-function run(gate,o={}){o=Object.assign({maxPos:3,slot:.25,hold:72,rank:r=>r.conv},o);const byT=new Map();for(const r of rows){if(!byT.has(r.T))byT.set(r.T,[]);byT.get(r.T).push(r)}
- let eq=1000,peak=1000,dd=0;const open=[],trades=[];const cool={};
- for(const [T,rs] of byT){for(let k=open.length-1;k>=0;k--)if(open[k].until<=T){const x=open.splice(k,1)[0];eq+=x.pnlUsd}
-  const cand=[];for(const r of rs){if(open.some(p=>p.s===r.sym)||(cool[r.sym]&&T-cool[r.sym]<24*36e5))continue;const g=gate(r,T);if(g)cand.push({r,size:g.size||1,t1:g.t1})}
-  cand.sort((a,b)=>o.rank(b.r)-o.rank(a.r));
-  for(const c of cand){if(open.length>=o.maxPos)break;const r=c.r;const tr=simTrade(r.sym,T,r.c,r.stop,{hold:o.hold,t1:c.t1,be:o.be});if(!tr)continue;
-   const amt=eq*o.slot*c.size;const usd=amt*tr.pct/100;const dur=((()=>{ // مدة الصفقة التقريبية: حتى الخروج
-    return 0})());
-   open.push({s:r.sym,until:T+ (o.holdBlock||72)*36e5,pnlUsd:usd});eq-=0;trades.push({s:r.sym,T,pct:tr.pct,R:tr.R,usd,size:c.size});cool[r.sym]=T}
+// اختبار تاريخي مستقل (Walk-Forward بدون تسريب مستقبلي ولا حاجة لـ Playwright) لمحرك التوصيات الكمي متعدد العوامل.
+// الاستخدام:
+//   HIST=hist node tools/backtest/backtest-recs.js   -> يختبر على 14,000 ساعة (19 شهراً) لو وُجد مجلد hist/
+//   node tools/backtest/backtest-recs.js             -> يختبر تلقائياً على hist/ إن وُجد وإلا على data/ (2,000 ساعة)
+const fs = require('fs'), path = require('path');
+const ROOT = path.join(__dirname, '..', '..');
+const COINS = [
+  'BTC','ETH','SOL','XRP','NEAR','ADA','LINK','DOT','LTC','XLM','ATOM','BCH','UNI','AVAX',
+  'ALGO','HBAR','GRT','SUI','APT','ARB','OP','RENDER','FET','ICP','FIL','VET','STX','SEI'
+];
+const dir = process.env.HIST || (fs.existsSync(path.join(ROOT, 'hist', 'BTC.json')) ? path.join(ROOT, 'hist') : path.join(ROOT, 'data'));
+const FEE = 0.001, SLIP = 0.0005;
+
+function sma(a, p) {
+  const o = new Array(a.length).fill(NaN); let s = 0;
+  for (let i = 0; i < a.length; i++) { s += a[i]; if (i >= p) s -= a[i - p]; if (i >= p - 1) o[i] = s / p; }
+  return o;
+}
+function ema(a, p) {
+  const o = new Array(a.length).fill(NaN), k = 2 / (p + 1);
+  if (a.length < p) return o;
+  let s = 0; for (let i = 0; i < p; i++) s += a[i];
+  o[p - 1] = s / p;
+  for (let i = p; i < a.length; i++) o[i] = a[i] * k + o[i - 1] * (1 - k);
+  return o;
+}
+function rsi(c, p = 14) {
+  const o = new Array(c.length).fill(NaN);
+  if (c.length <= p) return o;
+  let g = 0, l = 0;
+  for (let i = 1; i <= p; i++) { const d = c[i] - c[i - 1]; if (d > 0) g += d; else l -= d; }
+  g /= p; l /= p; o[p] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  for (let i = p + 1; i < c.length; i++) {
+    const d = c[i] - c[i - 1];
+    g = (g * (p - 1) + (d > 0 ? d : 0)) / p;
+    l = (l * (p - 1) + (d < 0 ? -d : 0)) / p;
+    o[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
   }
- // محفظة مبسطة: نجمع ربح الصفقات بحجم 25% من الحساب الجاري بترتيب الزمن
- let E=1000;peak=1000;dd=0;const sorted=trades.slice().sort((a,b)=>a.T-b.T);for(const t of sorted){E+=E*o.slot*t.size*t.pct/100;peak=Math.max(peak,E);dd=Math.max(dd,1-E/peak)}
- const w=trades.filter(t=>t.pct>0),l=trades.filter(t=>t.pct<=0),gp=w.reduce((a,t)=>a+t.pct,0),gl=-l.reduce((a,t)=>a+t.pct,0);
- return {n:trades.length,win:trades.length?+(w.length/trades.length*100).toFixed(0):0,pf:+(gl?gp/gl:99).toFixed(2),expR:+(trades.reduce((a,t)=>a+t.R,0)/(trades.length||1)).toFixed(2),avg:+(trades.reduce((a,t)=>a+t.pct,0)/(trades.length||1)).toFixed(2),ret:+((E/1000-1)*100).toFixed(1),dd:+(dd*100).toFixed(1),trades}}
-module.exports={rows,run,H,IDX,dayInfo,ext4,agg,simTrade};
-if(require.main===module){
- const okb=r=>r.okSig&&r.stop<r.c;const mid=rows[Math.floor(rows.length/2)].T;
- const early=(r,T)=>{if(r.dts>0)return 1;const d=dayInfo(r.sym,T);return d&&d.c>d.e20&&d.e20>d.e20p&&(r.bos>0||r.st==='up')?.7:0};
- const OLD=(r,T)=>okb(r)&&!(r.r7>.10)&&r.dts>0?{}:null;                       // القواعد قبل التعديل
- const NEW=(r,T)=>{if(!okb(r)||r.r7>.12)return null;const s=early(r,T);if(!s)return null;const risk=r.c-r.stop;if(r.resP>0&&r.resN>=2&&(r.resP-r.c)/risk<.95)return null;return {size:s}}; // بعد التعديل
- const show=(name,res)=>{const t=res.trades,h1=t.filter(x=>x.T<mid),h2=t.filter(x=>x.T>=mid);const a=x=>x.length?(x.reduce((s,y)=>s+y.pct,0)/x.length).toFixed(2)+'%':'-';
-  console.log(name.padEnd(8),'صفقات',String(res.n).padStart(4),'| ربح',res.win+'%','| PF',res.pf,'| توقع(R)',res.expR,'| متوسط',res.avg+'%','| عائد',res.ret+'%','| أقصى تراجع',res.dd+'%','| نصف1',h1.length,a(h1),'نصف2',h2.length,a(h2))};
- show('قبل',run(OLD));show('بعد',run(NEW));
- const bh=['BTC','ETH','SOL','XRP','NEAR','ADA','LINK','DOT','LTC','XLM','ATOM','BCH','UNI'].filter(s=>H[s]).map(s=>{const K=H[s];return K[K.length-1][4]/K[2000][4]});console.log('شراء وحيازة متساوي الأوزان:',((bh.reduce((a,b)=>a+b)/bh.length-1)*100).toFixed(0)+'%')}
+  return o;
+}
+function atr(C, p = 14) {
+  const n = C.length, tr = new Array(n).fill(0), o = new Array(n).fill(NaN);
+  if (!n) return o;
+  tr[0] = C[0].h - C[0].l;
+  for (let i = 1; i < n; i++) tr[i] = Math.max(C[i].h - C[i].l, Math.abs(C[i].h - C[i - 1].c), Math.abs(C[i].l - C[i - 1].c));
+  if (n < p) return o;
+  let s = 0; for (let i = 0; i < p; i++) s += tr[i];
+  o[p - 1] = s / p;
+  for (let i = p; i < n; i++) o[i] = (o[i - 1] * (p - 1) + tr[i]) / p;
+  return o;
+}
+
+const H = {}, S4 = {};
+for (const s of COINS) {
+  const fp = path.join(dir, s + '.json');
+  if (!fs.existsSync(fp)) continue;
+  const K = JSON.parse(fs.readFileSync(fp, 'utf8'));
+  H[s] = K;
+  const B = []; let cur = null;
+  for (const k of K) {
+    const b = Math.floor(k[0] / 144e5) * 144e5;
+    if (!cur || cur.t !== b) {
+      if (cur && cur.n === 4) B.push(cur);
+      cur = { t: b, o: k[1], h: k[2], l: k[3], c: k[4], v: k[5], tb: k[6] != null ? k[6] : null, n: 1 };
+    } else {
+      if (k[2] > cur.h) cur.h = k[2];
+      if (k[3] < cur.l) cur.l = k[3];
+      cur.c = k[4]; cur.v += k[5];
+      if (cur.tb != null && k[6] != null) cur.tb += k[6]; else cur.tb = null;
+      cur.n++;
+    }
+  }
+  if (cur && cur.n === 4) B.push(cur);
+  const n = B.length, c = B.map(x => x.c), v = B.map(x => x.v);
+  const hasTB = B.slice(-24).every(x => x.tb != null && x.v > 0);
+  const lr = new Array(n).fill(0), gk = new Array(n).fill(0), tbr = new Array(n).fill(0.5);
+  for (let i = 0; i < n; i++) {
+    if (i > 0) lr[i] = Math.log(c[i] / c[i - 1]);
+    const hl = Math.log(Math.max(B[i].h, 1e-12) / Math.max(B[i].l, 1e-12));
+    const co = Math.log(Math.max(B[i].c, 1e-12) / Math.max(B[i].o, 1e-12));
+    gk[i] = Math.max(0, 0.5 * hl * hl - (2 * Math.LN2 - 1) * co * co);
+    if (hasTB && B[i].v > 0 && B[i].tb != null) tbr[i] = B[i].tb / B[i].v;
+  }
+  S4[s] = {
+    B, map: new Map(B.map((x, i) => [x.t, i])), c, v, lr, hasTB, tbr,
+    tbr12: sma(tbr, 12), e50: ema(c, 50), e200: ema(c, 200), vma20: sma(v, 20),
+    rsi14: rsi(c, 14), atr14: atr(B, 14), gk6: sma(gk, 6), gk30: sma(gk, 30)
+  };
+}
+
+function runWalkForward(mode, opt = {}) {
+  const { alphaMin = 0.010, maxPos = 5, slot = 0.22, stopATR = 2.8, tpATR = 2.6, holdBars = 15, coolBars = 2 } = opt;
+  const ref = S4.BTC.B;
+  let cash = 1000, peak = 1000, dd = 0;
+  const pos = {}, cool = {}, trades = [];
+  const startIdx = Math.max(210, ref.length > 1000 ? 500 : 210);
+  const midT = ref[Math.floor((startIdx + ref.length) / 2)].t;
+
+  for (let ri = startIdx; ri < ref.length; ri++) {
+    const t = ref[ri].t;
+    // 1) إدارة الخروج على شموع 4 ساعات (فحص الوقف والهدف الفعالين أولاً ثم رفع الوقف المتحرك نهاية الشمعة)
+    for (const s of Object.keys(pos)) {
+      const A = S4[s], i = A.map.get(t); if (i == null) continue;
+      const p = pos[s], b = A.B[i];
+      let x = null;
+      if (b.l <= p.stop) x = Math.min(p.stop, b.o);
+      else if (b.h >= p.tp) x = Math.max(p.tp, b.o);
+      else if (ri - p.ri0 >= p.hold) x = b.c;
+      if (x != null) {
+        const net = p.q * x * (1 - SLIP) * (1 - FEE);
+        cash += net;
+        trades.push({ s, t, pct: (net / p.cost - 1) * 100, pnl: net - p.cost });
+        cool[s] = ri;
+        delete pos[s];
+      } else {
+        if (b.h > p.hi) p.hi = b.h;
+        if (p.trail && p.hi >= p.e + 2.0 * p.atr) p.stop = Math.max(p.stop, p.hi - 1.4 * p.atr);
+      }
+    }
+    // 2) حساب عوامل السوق المقطعية
+    let n = 0, r6 = 0, r12 = 0, r18 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0;
+    const idx = {};
+    for (const s in S4) {
+      const A = S4[s], i = A.map.get(t);
+      if (i == null || i < 205 || !isFinite(A.gk30[i]) || !isFinite(A.e50[i])) continue;
+      idx[s] = i;
+      const ci = A.c[i];
+      n++; r6 += ci / A.c[i - 6] - 1; r12 += ci / A.c[i - 12] - 1; r18 += ci / A.c[i - 18] - 1;
+      gk6 += A.gk6[i]; gk30 += A.gk30[i]; if (ci > A.e50[i]) abv50++;
+      let v1 = 0, v4 = 0;
+      for (let j = i - 23; j <= i; j++) v1 += A.lr[j] ** 2;
+      for (let j = i - 20; j <= i; j++) v4 += (A.lr[j] + A.lr[j - 1] + A.lr[j - 2] + A.lr[j - 3]) ** 2;
+      vrSum += (v4 / 21) / (4 * (v1 / 24) || 1e-9);
+    }
+    if (n < 8) continue;
+    const m = { r6: r6 / n, r12: r12 / n, r18: r18 / n, vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)), b50: abv50 / n, vr: vrSum / n };
+    const cand = [];
+    for (const s in idx) {
+      if (pos[s] || (cool[s] != null && ri - cool[s] < coolBars)) continue;
+      const A = S4[s], i = idx[s], b = A.B[i], bp = A.B[i - 1], c4 = b.c, atr4 = A.atr14[i];
+      if (!(atr4 > 0)) continue;
+      if (mode === 'old') {
+        // القواعد التقليدية السابقة: عملات الـ 13 الأصلية + اتجاه فوق EMA50/EMA200 + عدم صعود >10% في 7 أيام + RSI < 72
+        if (COINS.indexOf(s) >= 13) continue;
+        const r7d = i >= 42 ? c4 / A.c[i - 42] - 1 : 0;
+        if (c4 > A.e50[i] && A.e50[i] > (A.e200[i] || 0) && r7d <= 0.10 && A.rsi14[i] >= 45 && A.rsi14[i] < 72 && c4 > b.o) {
+          cand.push({ s, score: A.rsi14[i], c4, atr4, stp: 2.0, tp: 3.0, hold: 18, trail: false });
+        }
+      } else {
+        const bullBar = c4 > b.o, bos = c4 > bp.h ? 1 : 0;
+        const cr6 = c4 / A.c[i - 6] - 1, cr12 = c4 / A.c[i - 12] - 1, cr18 = c4 / A.c[i - 18] - 1;
+        const idioDump = (cr18 - m.r18) < -0.07 && m.r18 > -0.02;
+        if (!bullBar || idioDump || A.rsi14[i] >= 76) continue;
+        const relVol = Math.log((b.v / (A.vma20[i] || 1)) + 0.1);
+        const resid24 = cr6 - m.r6;
+        const flowAccel = A.hasTB && isFinite(A.tbr12[i]) ? (A.tbr[i] - A.tbr12[i]) : 0;
+        let alpha = -0.005 + 0.021 * (m.vt - 1) - 0.026 * m.r18 + 0.003 * relVol + 0.012 * resid24 + 0.003 * bos + 0.008 * flowAccel;
+        if (bos && m.r12 < -0.025 && (cr12 < -0.085 || cr18 < -0.105)) alpha += 0.010;
+        if (m.vr > 1.08 && m.b50 >= 0.55 && resid24 > 0.02 && bos && A.rsi14[i] >= 50 && A.rsi14[i] <= 68 && (!A.hasTB || flowAccel >= 0.005)) alpha += 0.009;
+        if (alpha >= alphaMin) cand.push({ s, score: alpha, c4, atr4, stp: stopATR, tp: tpATR, hold: holdBars, trail: true });
+      }
+    }
+    cand.sort((a, b) => b.score - a.score);
+    let eq = cash; for (const s in pos) { const i = idx[s]; eq += pos[s].q * (i != null ? S4[s].c[i] : pos[s].e); }
+    for (const c of cand) {
+      if (Object.keys(pos).length >= (mode === 'old' ? 3 : maxPos)) break;
+      const amt = Math.min(cash, eq * (mode === 'old' ? 0.25 : slot)); if (amt < 20) break;
+      const e = c.c4 * (1 + SLIP), q = amt * (1 - FEE) / e;
+      cash -= amt;
+      pos[c.s] = { q, e, cost: amt, ri0: ri, hi: e, atr: c.atr4, stop: e - c.stp * c.atr4, tp: e + c.tp * c.atr4, hold: c.hold, trail: c.trail };
+    }
+    eq = cash; for (const s in pos) { const i = idx[s]; eq += pos[s].q * (i != null ? S4[s].c[i] : pos[s].e); }
+    if (eq > peak) peak = eq;
+    dd = Math.max(dd, 1 - eq / peak);
+  }
+  let eqEnd = cash;
+  for (const s in pos) eqEnd += pos[s].q * S4[s].c[S4[s].c.length - 1];
+  const w = trades.filter(x => x.pct > 0), l = trades.filter(x => x.pct <= 0);
+  const gp = w.reduce((a, x) => a + x.pnl, 0), gl = -l.reduce((a, x) => a + x.pnl, 0);
+  const h1 = trades.filter(x => x.t < midT), h2 = trades.filter(x => x.t >= midT);
+  const wr = a => a.length ? (a.filter(x => x.pct > 0).length / a.length * 100).toFixed(1) + '%' : '-';
+  return {
+    n: trades.length, win: trades.length ? +(w.length / trades.length * 100).toFixed(1) : 0,
+    pf: +(gl > 0 ? gp / gl : 99).toFixed(2), ret: +((eqEnd / 1000 - 1) * 100).toFixed(1),
+    dd: +(dd * 100).toFixed(1), h1: `${h1.length} (${wr(h1)})`, h2: `${h2.length} (${wr(h2)})`
+  };
+}
+
+if (require.main === module) {
+  console.log(`مصدر البيانات: ${dir} (${Object.keys(S4).length} عملة، ${S4.BTC.B.length} شمعة 4 ساعات مغلقة)`);
+  const oldRes = runWalkForward('old');
+  const quantBalanced = runWalkForward('quant', { alphaMin: 0.010, maxPos: 5, slot: 0.22 });
+  const quantHighConv = runWalkForward('quant', { alphaMin: 0.011, maxPos: 4, slot: 0.25 });
+  console.table({ 'القواعد التقليدية (13 عملة)': oldRes, 'المحرك الكمي المتوازن (28 عملة · α≥1.0%)': quantBalanced, 'المحرك الكمي عالي الانتقائية (28 عملة · α≥1.1%)': quantHighConv });
+  const startIdx = Math.max(210, S4.BTC.B.length > 1000 ? 500 : 210), t0 = S4.BTC.B[startIdx].t;
+  const bh = Object.keys(S4).map(s => { const A = S4[s], i0 = A.B.findIndex(x => x.t >= t0); return i0 >= 0 ? A.c[A.c.length - 1] / A.c[i0] : 1; });
+  console.log('مرجع الشراء والحيازة المتساوي (28 عملة):', ((bh.reduce((a, b) => a + b, 0) / bh.length - 1) * 100).toFixed(1) + '%');
+}
+module.exports = { runWalkForward, S4, COINS };

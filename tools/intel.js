@@ -5,8 +5,15 @@
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(ROOT, 'data', 'intel.json'), LOG = path.join(ROOT, 'data', 'intel-log.json');
-const COINS = ['BTC', 'ETH', 'SOL', 'XRP', 'NEAR', 'ADA', 'LINK', 'DOT', 'LTC', 'XLM', 'ATOM', 'BCH', 'UNI'];
-const CHAIN = { ETH: 'Ethereum', SOL: 'Solana', NEAR: 'Near', ADA: 'Cardano', DOT: 'Polkadot', ATOM: 'Cosmos Hub', XRP: 'XRPL', BTC: 'Bitcoin' };
+const COINS = [
+  'BTC', 'ETH', 'SOL', 'XRP', 'NEAR', 'ADA', 'LINK', 'DOT', 'LTC', 'XLM', 'ATOM', 'BCH', 'UNI', 'AVAX',
+  'ALGO', 'HBAR', 'GRT', 'SUI', 'APT', 'ARB', 'OP', 'RENDER', 'FET', 'ICP', 'FIL', 'VET', 'STX', 'SEI'
+];
+const CHAIN = {
+  ETH: 'Ethereum', SOL: 'Solana', NEAR: 'Near', ADA: 'Cardano', DOT: 'Polkadot', ATOM: 'Cosmos Hub',
+  XRP: 'XRPL', BTC: 'Bitcoin', AVAX: 'Avalanche', ALGO: 'Algorand', HBAR: 'Hedera', SUI: 'Sui',
+  APT: 'Aptos', ARB: 'Arbitrum', OP: 'Optimism', ICP: 'ICP', FIL: 'Filecoin', VET: 'VeChain', STX: 'Stacks', SEI: 'Sei'
+};
 const num = x => (x == null || x === '' || isNaN(+x)) ? null : +x;
 const get = async (url, opt = {}) => { try { const r = await fetch(url, Object.assign({ headers: { 'user-agent': 'observatory-intel' } }, opt)); if (!r.ok) return null; return await r.json(); } catch (e) { return null; } };
 const getText = async url => { try { const r = await fetch(url, { headers: { 'user-agent': 'observatory-intel' } }); return r.ok ? await r.text() : null; } catch (e) { return null; } };
@@ -76,7 +83,6 @@ async function committee(coins, data, prev) {
   try {
     let raw = '', j = null, usedModel = body.model;
     const eps = [['https://models.github.ai/inference/chat/completions', { Authorization: 'Bearer ' + tok, 'content-type': 'application/json' }], ['https://models.github.ai/inference/chat/completions', { Authorization: 'Bearer ' + tok, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'content-type': 'application/json' }], ['https://text.pollinations.ai/openai', { 'content-type': 'application/json' }]];
-    const models = [body.model, 'gpt-4o-mini'];
     for (const [u, hd] of eps) { const poll = u.includes('pollinations'); const b = Object.assign({}, body, poll ? { model: 'openai-fast' } : {}); if (poll) delete b.response_format; const r = await fetch(u, { method: 'POST', headers: hd, body: JSON.stringify(b) }); raw = await r.text(); console.log('AI try', u.slice(8, 40), r.status, r.headers.get('content-type'), raw.slice(0, 120).replace(/\n/g, ' ')); try { j = JSON.parse(raw); if (j.choices) { usedModel = poll ? 'pollinations/openai-fast' : body.model; break; } } catch (e) { } j = null; }
     if (!j) return prev || null;
     const txt = String(j.choices && j.choices[0] && j.choices[0].message.content || ''), m = txt.match(/\{[\s\S]*\}/); let c; try { c = JSON.parse(m ? m[0] : txt); } catch (e) { console.log('AI bad content:', txt.slice(0, 200)); return prev || null; } const o = {};
@@ -89,13 +95,20 @@ async function committee(coins, data, prev) {
   let prev = null; try { prev = JSON.parse(fs.readFileSync(OUT, 'utf8')); } catch (e) { }
   const [T, D, M] = await Promise.all([tv(), defi(), macro()]);
   const coins = {};
-  for (const s of COINS) { const o = await okx(s); const ds = derivScore(o); const d = CHAIN[s] ? D[CHAIN[s]] : null; coins[s] = { okx: o, tv: T[s] || null, defi: d || null, deriv: ds }; }
+  for (let i = 0; i < COINS.length; i += 7) {
+    const batch = COINS.slice(i, i + 7);
+    const res = await Promise.all(batch.map(okx));
+    batch.forEach((s, idx) => {
+      const o = res[idx], ds = derivScore(o), d = CHAIN[s] ? D[CHAIN[s]] : null;
+      coins[s] = { okx: o, tv: T[s] || null, defi: d || null, deriv: ds };
+    });
+  }
   const ai = await committee(COINS, coins, prev && prev.ai);
   for (const s of COINS) { const c = coins[s], parts = []; if (c.tv && c.tv.score != null) parts.push([c.tv.score, 1]); if (c.deriv.s != null) parts.push([c.deriv.s, 1]); if (ai && ai.coins && ai.coins[s]) parts.push([ai.coins[s].aiScore, 1]);
     c.intel = parts.length ? Math.round(parts.reduce((a, p) => a + p[0] * p[1], 0) / parts.reduce((a, p) => a + p[1], 0)) : null; }
-  const res = { ts: Date.now(), note: 'تجريبي: هذه المصادر بلا تاريخ فلم تُختبر على الماضي، وتُعرض كمعلومة ولا تغيّر قرارات الشراء.', macro: M, ai, coins };
+  const res = { ts: Date.now(), note: 'تُدمج كطبقة ترجيح مساندة (+10/-8 نقاط) وحارس ضد فخاخ تكدس الرافعة الشرائية لخدمة التداول الفوري (Spot).', macro: M, ai, coins };
   fs.writeFileSync(OUT, JSON.stringify(res));
-  // سجل مضغوط للاختبار الأمامي (يُستخدم لاحقاً لقياس هل تتنبأ هذه المؤشرات فعلاً)
+  // سجل مضغوط للاختبار الأمامي (يُستخدم لاحقاً لقياس القيمة التنبؤية الأمامية)
   let log = []; try { log = JSON.parse(fs.readFileSync(LOG, 'utf8')); } catch (e) { }
   const rec = { t: Math.floor(Date.now() / 36e5) * 36e5, c: {} }; for (const s of COINS) { const c = coins[s]; rec.c[s] = [c.tv && c.tv.score, c.deriv.s, ai && ai.coins && ai.coins[s] ? ai.coins[s].aiScore : null, c.okx && c.okx.funding, c.okx && c.okx.retail, c.okx && c.okx.top]; }
   if (!log.length || log[log.length - 1].t !== rec.t) log.push(rec); log = log.slice(-1200); fs.writeFileSync(LOG, JSON.stringify(log));

@@ -1,164 +1,360 @@
-// وكلاء تداول ورقي (محاكاة فقط) — لا مفاتيح API ولا أموال حقيقية.
+// وكلاء تداول ورقي كمي (محاكاة فقط على 28 عملة فورية) — لا مفاتيح API ولا أموال حقيقية.
 // node tools/agents.js            -> تحديث الحالة من أسعار Binance الحية (يُستدعى كل ساعة)
-// node tools/agents.js --replay   -> إعادة تشغيل على بيانات data/*.json (اختبار تاريخي)
+// node tools/agents.js --replay   -> إعادة تشغيل على بيانات data/*.json (أو HIST_DIR=hist للاختبار الكامل)
+// node tools/agents.js --init     -> تهيئة data/agents.json من لقطات data/*.json (آخر 1500 ساعة)
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
 const STATE = path.join(ROOT, 'data', 'agents.json');
-const COINS = ['BTC','ETH','SOL','XRP','NEAR','ADA','LINK','DOT','LTC','XLM','ATOM','BCH','UNI'];
-const START = 1000, FEE = 0.001, SLIP = 0.0005, MAXPOS = 3;
+const COINS = [
+  'BTC','ETH','SOL','XRP','NEAR','ADA','LINK','DOT','LTC','XLM','ATOM','BCH','UNI','AVAX',
+  'ALGO','HBAR','GRT','SUI','APT','ARB','OP','RENDER','FET','ICP','FIL','VET','STX','SEI'
+];
+const START = 1000, FEE = 0.001, SLIP = 0.0005, MAXPOS = 4, ALPHA_MIN = 0.010;
 
-// ---------- مؤشرات ----------
-const ema = (a, n) => { const k = 2 / (n + 1); let e = a[0]; const o = [e]; for (let i = 1; i < a.length; i++) { e = a[i] * k + e * (1 - k); o.push(e); } return o; };
-const sma = (a, n, i) => { let s = 0; for (let j = i - n + 1; j <= i; j++) s += a[j]; return s / n; };
-const sd = (a, n, i) => { const m = sma(a, n, i); let s = 0; for (let j = i - n + 1; j <= i; j++) s += (a[j] - m) ** 2; return Math.sqrt(s / n); };
-function rsi(c, n, i) { let g = 0, l = 0; for (let j = i - n + 1; j <= i; j++) { const d = c[j] - c[j - 1]; d > 0 ? g += d : l -= d; } return l === 0 ? 100 : 100 - 100 / (1 + g / l); }
-function atr(K, n, i) { let s = 0; for (let j = i - n + 1; j <= i; j++) s += Math.max(K[j][2] - K[j][3], Math.abs(K[j][2] - K[j - 1][4]), Math.abs(K[j][3] - K[j - 1][4])); return s / n; }
-
-// ---------- الوكلاء: كل وكيل يقرر الدخول، والخروج يديره الحارس ----------
-// ctx: {K: شموع العملة, i: الفهرس, E50,E200: EMA, btcUp: اتجاه بيتكوين اليومي صاعد}
-const AGENTS = {
-  trend: { name: 'تتبّع الاتجاه', desc: 'يشتري لما السعر فوق EMA50 وهي فوق EMA200 مع شمعة صاعدة؛ يخرج لو كسر EMA50 أو وقف متحرك 3×ATR',
-    entry: c => { const { K, i, E50, E200 } = c, cl = K[i][4]; return cl > E50[i] && E50[i] > E200[i] && cl > K[i - 24][4] && rsi(K.map(x => x[4]), 14, i) < 72 ? { stopATR: 3 } : null; },
-    exit: c => c.K[c.i][4] < c.E50[c.i] },
-  meanrev: { name: 'ارتداد من القاع', desc: 'يشتري لما RSI<28 والسعر تحت حزام بولينجر السفلي مع شمعة تأكيد (خضراء أو ذيل سفلي طويل)؛ يخرج عند RSI>50 أو بعد 48 ساعة أو وقف 2.5×ATR',
-    entry: c => { const { K, i } = c, cl = K.map(x => x[4]); const m = sma(cl, 20, i), s = sd(cl, 20, i); return rsi(cl, 14, i) < 28 && cl[i] < m - 2 * s && (K[i][4] > K[i][1] || (Math.min(K[i][1], K[i][4]) - K[i][3]) >= 0.5 * (K[i][2] - K[i][3])) ? { stopATR: 2.5, maxHold: 48 } : null; }, // شمعة تأكيد خضراء بدل شراء السكين الساقطة
-    exit: c => rsi(c.K.map(x => x[4]), 14, c.i) > 50 },
-  breakout: { name: 'اختراق بحجم', desc: 'يشتري لما السعر يكسر أعلى 48 ساعة بحجم >1.5× المتوسط؛ وقف متحرك 2×ATR',
-    entry: c => { const { K, i } = c; let hh = 0, v = 0; for (let j = i - 48; j < i; j++) { hh = Math.max(hh, K[j][2]); v += K[j][5]; } v /= 48; return K[i][4] > hh && K[i][5] > 1.5 * v ? { stopATR: 2 } : null; },
-    exit: () => false },
-  momentum: { name: 'زخم نسبي', desc: 'يشتري أقوى عملة أداءً خلال 7 أيام بشرط اتجاه بيتكوين صاعد؛ يخرج لو خرجت من الأقوى 4 أو انقلب بيتكوين',
-    entry: c => c.btcUp && c.rank <= 2 && c.ret7 > 0 ? { stopATR: 3.5 } : null,
-    exit: c => !c.btcUp || c.rank > 4 },
-};
-
-
-// دعم مخفّف: وكيل «لا يعترض» على العملة بشروط أخف من إشارته الكاملة
-const SUPPORT = {
-  trend: c => { const { K, i, E50 } = c; return K[i][4] > E50[i]; },
-  meanrev: c => rsi(c.K.map(x => x[4]), 14, c.i) < 40,
-  breakout: c => { const { K, i } = c; let hh = 0; for (let j = i - 24; j < i; j++) hh = Math.max(hh, K[j][2]); return K[i][4] > hh * 0.99; },
-  momentum: c => c.rank <= 5 && c.ret7 > -0.05,
-};
-// ---------- المحرك ----------
-function newState() { const a = {}; for (const k in AGENTS) a[k] = { cash: START, pos: {}, trades: [], eq: [] }; return { start: START, t: 0, agents: a, bench: { eq: [] }, v: 1 }; }
-
-function prep(H) { const P = {}; for (const s of COINS) { const K = H[s]; if (!K || K.length < 260) continue; const c = K.map(x => x[4]); P[s] = { K, E50: ema(c, 50), E200: ema(c, 200), idx: new Map(K.map((x, i) => [x[0], i])) }; } return P; }
-
-function step(st, P, t) {
-  const I = {}; for (const s in P) { const i = P[s].idx.get(t); if (i != null && i > 200) I[s] = i; }
-  const syms = Object.keys(I); if (syms.length < 8) return false;
-  const px = s => P[s].K[I[s]][4];
-  const ret7 = {}; for (const s of syms) ret7[s] = px(s) / P[s].K[I[s] - 168][4] - 1;
-  const order = syms.slice().sort((a, b) => ret7[b] - ret7[a]);
-  const bi = I.BTC, btcUp = bi ? P.BTC.K[bi][4] > P.BTC.E200[bi] && P.BTC.K[bi][4] > P.BTC.K[bi - 24][4] : false;
-  for (const k in AGENTS) {
-    const A = st.agents[k], def = AGENTS[k];
-    // 1) الحارس: وقف الخسارة / الوقف المتحرك / وقت أقصى / شرط خروج الوكيل
-    for (const s of Object.keys(A.pos)) {
-      if (!(s in I)) continue; const p = A.pos[s], i = I[s], K = P[s].K[i], ctx = { K: P[s].K, i, E50: P[s].E50, E200: P[s].E200, btcUp, rank: order.indexOf(s) + 1, ret7: ret7[s] };
-      p.hi = Math.max(p.hi, K[2]); p.stop = Math.max(p.stop, p.hi - p.atr * p.stopATR);
-      let exitPx = null, why = '';
-      if (K[3] <= p.stop) { exitPx = Math.min(p.stop, K[1]); why = 'وقف خسارة'; }
-      else if (p.maxHold && (t - p.t0) / 36e5 >= p.maxHold) { exitPx = K[4]; why = 'انتهى الوقت'; }
-      else if (def.exit(ctx)) { exitPx = K[4]; why = 'إشارة خروج'; }
-      if (exitPx != null) { const net = p.q * exitPx * (1 - SLIP) * (1 - FEE); A.cash += net; A.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +exitPx.toFixed(6), pnl: +(net - p.cost).toFixed(2), pct: +((net / p.cost - 1) * 100).toFixed(2), why }); delete A.pos[s]; }
-    }
-    // 2) الدخول
-    let eqNow = A.cash; for (const s in A.pos) eqNow += A.pos[s].q * (s in I ? px(s) : A.pos[s].e);
-    for (const s of order) {
-      if (A.pos[s] || Object.keys(A.pos).length >= MAXPOS) continue;
-      const i = I[s], ctx = { K: P[s].K, i, E50: P[s].E50, E200: P[s].E200, btcUp, rank: order.indexOf(s) + 1, ret7: ret7[s] };
-      const sig = def.entry(ctx); if (!sig) continue;
-      const amt = Math.min(A.cash, eqNow / MAXPOS); if (amt < 20) continue;
-      const e = px(s) * (1 + SLIP), q = amt * (1 - FEE) / e, a = atr(P[s].K, 14, i);
-      A.cash -= amt; A.pos[s] = { q, e, cost: amt, t0: t, hi: e, atr: a, stopATR: sig.stopATR, stop: e - a * sig.stopATR, maxHold: sig.maxHold || 0 };
-    }
-    let eq = A.cash; for (const s in A.pos) eq += A.pos[s].q * (s in I ? px(s) : A.pos[s].e);
-    if (t % 36e5 === 0 && new Date(t).getUTCHours() % 4 === 0) A.eq.push([t, +eq.toFixed(2)]);
+// ---------- مؤشرات قياسية (SMA-seeded EMA + Wilder RSI/ATR) ----------
+function smaArr(a, p) {
+  const o = new Array(a.length).fill(NaN); let s = 0;
+  for (let i = 0; i < a.length; i++) { s += a[i]; if (i >= p) s -= a[i - p]; if (i >= p - 1) o[i] = s / p; }
+  return o;
+}
+function emaArr(a, p) {
+  const o = new Array(a.length).fill(NaN), k = 2 / (p + 1);
+  if (a.length < p) return o;
+  let s = 0; for (let i = 0; i < p; i++) s += a[i];
+  o[p - 1] = s / p;
+  for (let i = p; i < a.length; i++) o[i] = a[i] * k + o[i - 1] * (1 - k);
+  return o;
+}
+function rsiArr(c, p = 14) {
+  const o = new Array(c.length).fill(NaN);
+  if (c.length <= p) return o;
+  let g = 0, l = 0;
+  for (let i = 1; i <= p; i++) { const d = c[i] - c[i - 1]; if (d > 0) g += d; else l -= d; }
+  g /= p; l /= p; o[p] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  for (let i = p + 1; i < c.length; i++) {
+    const d = c[i] - c[i - 1];
+    g = (g * (p - 1) + (d > 0 ? d : 0)) / p;
+    l = (l * (p - 1) + (d < 0 ? -d : 0)) / p;
+    o[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
   }
-  // مرجع المقارنة: شراء وحيازة متساوي على كل العملات من أول لحظة
-  const B = st.bench; if (!B.base) B.base = {}; for (const s of syms) if (!B.base[s]) B.base[s] = px(s);
-  let r = 0; for (const s of syms) r += px(s) / B.base[s]; if (new Date(t).getUTCHours() % 4 === 0) B.eq.push([t, +(START * r / syms.length).toFixed(2)]);
-  if (st.team) teamStep(st, P, I, t, s => ({ K: P[s].K, i: I[s], E50: P[s].E50, E200: P[s].E200, btcUp, rank: order.indexOf(s) + 1, ret7: ret7[s] }), btcUp, ret7);
-  st.t = t; return true;
+  return o;
+}
+function atrArr(C, p = 14) {
+  const n = C.length, tr = new Array(n).fill(0), o = new Array(n).fill(NaN);
+  if (!n) return o;
+  tr[0] = C[0].h - C[0].l;
+  for (let i = 1; i < n; i++) tr[i] = Math.max(C[i].h - C[i].l, Math.abs(C[i].h - C[i - 1].c), Math.abs(C[i].l - C[i - 1].c));
+  if (n < p) return o;
+  let s = 0; for (let i = 0; i < p; i++) s += tr[i];
+  o[p - 1] = s / p;
+  for (let i = p; i < n; i++) o[i] = (o[i - 1] * (p - 1) + tr[i]) / p;
+  return o;
 }
 
+// ---------- تجميع شموع 4 ساعات مغلقة بدون تسريب مستقبلي ----------
+function prep(H) {
+  const P = {};
+  for (const s of COINS) {
+    const K = H[s]; if (!K || K.length < 520) continue;
+    const B = []; let cur = null;
+    for (const k of K) {
+      const b = Math.floor(k[0] / 144e5) * 144e5;
+      if (!cur || cur.t !== b) {
+        if (cur && cur.n === 4) B.push(cur);
+        cur = { t: b, o: k[1], h: k[2], l: k[3], c: k[4], v: k[5], tb: k[6] != null ? k[6] : null, n: 1 };
+      } else {
+        if (k[2] > cur.h) cur.h = k[2];
+        if (k[3] < cur.l) cur.l = k[3];
+        cur.c = k[4]; cur.v += k[5];
+        if (cur.tb != null && k[6] != null) cur.tb += k[6]; else cur.tb = null;
+        cur.n++;
+      }
+    }
+    if (cur && cur.n === 4) B.push(cur);
+    if (B.length < 130) continue;
+    const n = B.length, c = B.map(x => x.c), v = B.map(x => x.v);
+    const hasTB = B.slice(-24).every(x => x.tb != null && x.v > 0);
+    const lr = new Array(n).fill(0), gk = new Array(n).fill(0), tbr = new Array(n).fill(0.5);
+    for (let i = 0; i < n; i++) {
+      if (i > 0) lr[i] = Math.log(c[i] / c[i - 1]);
+      const hl = Math.log(Math.max(B[i].h, 1e-12) / Math.max(B[i].l, 1e-12));
+      const co = Math.log(Math.max(B[i].c, 1e-12) / Math.max(B[i].o, 1e-12));
+      gk[i] = Math.max(0, 0.5 * hl * hl - (2 * Math.LN2 - 1) * co * co);
+      if (hasTB && B[i].v > 0 && B[i].tb != null) tbr[i] = B[i].tb / B[i].v;
+    }
+    P[s] = {
+      K, idx: new Map(K.map((x, i) => [x[0], i])),
+      B, bMap: new Map(B.map((x, i) => [x.t, i])),
+      c, v, lr, hasTB, tbr, tbr12: smaArr(tbr, 12),
+      e50: emaArr(c, 50), vma20: smaArr(v, 20), rsi14: rsiArr(c, 14), atr14: atrArr(B, 14),
+      gk6: smaArr(gk, 6), gk30: smaArr(gk, 30)
+    };
+  }
+  return P;
+}
 
-// ---------- حساب «الفريق»: يتداول فقط عند اتفاق الوكلاء + فلاتر تحليل إضافية ----------
-const TEAM = { volRef: 0.02, start: 1000, minVotes: 2, // إشارة كاملة من وكيل + دعم مخفّف من وكيل آخر على الأقل
-    maxPos: 3, slot: 0.25, rr: 1.5, stopATR: 2.5, holdH: 72, cooldownH: 24 };
+// حساب عوامل السوق والعوامل الفردية عند إغلاق شمعة 4 ساعات (t % 4h === 3h)
+function snapshot4h(P, b4) {
+  let n = 0, r6 = 0, r12 = 0, r18 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0;
+  const bi = {};
+  for (const s in P) {
+    const A = P[s], i = A.bMap.get(b4);
+    if (i == null || i < 120 || !isFinite(A.gk30[i]) || !isFinite(A.e50[i])) continue;
+    bi[s] = i;
+    const ci = A.c[i];
+    n++; r6 += ci / A.c[i - 6] - 1; r12 += ci / A.c[i - 12] - 1; r18 += ci / A.c[i - 18] - 1;
+    gk6 += A.gk6[i]; gk30 += A.gk30[i]; if (ci > A.e50[i]) abv50++;
+    let v1 = 0, v4 = 0;
+    for (let j = i - 23; j <= i; j++) v1 += A.lr[j] ** 2;
+    for (let j = i - 20; j <= i; j++) v4 += (A.lr[j] + A.lr[j - 1] + A.lr[j - 2] + A.lr[j - 3]) ** 2;
+    vrSum += (v4 / 21) / (4 * (v1 / 24) || 1e-9);
+  }
+  if (n < 8) return null;
+  const m = { n, r6: r6 / n, r12: r12 / n, r18: r18 / n, vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)), b50: abv50 / n, vr: vrSum / n };
+  const Q = {}, residList = [];
+  for (const s in bi) {
+    const A = P[s], i = bi[s], b = A.B[i], bp = A.B[i - 1], c4 = b.c, atr4 = A.atr14[i] || (c4 * 0.02);
+    const bullBar = c4 > b.o, bos = c4 > bp.h ? 1 : 0;
+    const cr6 = c4 / A.c[i - 6] - 1, cr12 = c4 / A.c[i - 12] - 1, cr18 = c4 / A.c[i - 18] - 1;
+    const idioDump = (cr18 - m.r18) < -0.07 && m.r18 > -0.02;
+    const relVol = Math.log((b.v / (A.vma20[i] || 1)) + 0.1);
+    const resid24 = cr6 - m.r6, resid72 = cr18 - m.r18;
+    const flowAccel = A.hasTB && isFinite(A.tbr12[i]) ? (A.tbr[i] - A.tbr12[i]) : 0;
+    let alpha = -0.005 + 0.021 * (m.vt - 1) - 0.026 * m.r18 + 0.003 * relVol + 0.012 * resid24 + 0.003 * bos + 0.008 * flowAccel;
+    const flushSetup = !!(bos && m.r12 < -0.025 && (cr12 < -0.085 || cr18 < -0.105));
+    if (flushSetup) alpha += 0.010;
+    const vrLeader = !!(m.vr > 1.08 && m.b50 >= 0.55 && resid24 > 0.02 && bos && A.rsi14[i] >= 50 && A.rsi14[i] <= 68 && (!A.hasTB || flowAccel >= 0.005));
+    if (vrLeader) alpha += 0.009;
+    Q[s] = { s, c4, atr4, bullBar, bos, r6: cr6, r12: cr12, r18: cr18, idioDump, relVol, resid24, resid72, flowAccel, hasTB: A.hasTB, rsi: A.rsi14[i], e50: A.e50[i], alpha, flushSetup, vrLeader, m };
+    residList.push(s);
+  }
+  residList.sort((a, b) => Q[b].alpha - Q[a].alpha);
+  const alphaOrder = residList.slice();
+  const rsOrder = Object.keys(Q).sort((a, b) => Q[b].resid24 - Q[a].resid24);
+  rsOrder.forEach((s, idx) => { Q[s].rsRank = idx + 1; });
+  return { m, Q, order: alphaOrder };
+}
+
+// ---------- الوكلاء الكميون الأربعة (كل وكيل متخصص في ركيزة كمية مستقلة على إغلاق 4س) ----------
+const AGENTS = {
+  trend: {
+    name: 'ثبات الاتجاه الكمي (VR)',
+    desc: 'يدخل في طور استمرارية الاتجاه الإحصائي (Lo-MacKinlay VR > 1.06) مع كسر قمة 4س وتفوق نسبي فوق EMA50؛ وقف 2.8×ATR وهدف +2.8×ATR',
+    entry: q => (!q.idioDump && q.bullBar && q.bos && q.c4 > q.e50 && q.m.vr > 1.06 && q.m.b50 >= 0.45 && q.resid24 > 0.012 && q.rsi >= 48 && q.rsi <= 70 && q.alpha >= 0.009)
+      ? { stopATR: 2.8, tpATR: 2.8, maxHold: 60 } : null
+  },
+  meanrev: {
+    name: 'ارتداد استنزاف السيولة',
+    desc: 'يقتنص انعكاس شمعة 4س المغلقة (Micro-BOS) بعد موجات تصفية السوق الجماعية واتساع تذبذب Garman-Klass؛ وقف 2.8×ATR وهدف +2.6×ATR',
+    entry: q => (!q.idioDump && q.bullBar && q.bos && (q.flushSetup || (q.m.r12 < -0.020 && (q.r12 < -0.07 || q.r18 < -0.09) && q.m.vt >= 1.08)) && q.alpha >= 0.010)
+      ? { stopATR: 2.8, tpATR: 2.6, maxHold: 60 } : null
+  },
+  breakout: {
+    name: 'اختراق التذبذب والتدفق (GK)',
+    desc: 'يشتري كسر قمة 4 ساعات مغلقة المدعوم باتساع تذبذب Garman-Klass وتسارع صافي الشراء الفوري (Taker-Buy Flow)؛ وقف 2.8×ATR وهدف +2.6×ATR',
+    entry: q => (!q.idioDump && q.bullBar && q.bos && q.m.vt >= 1.06 && q.relVol > 0.10 && (!q.hasTB || q.flowAccel >= 0.003) && q.rsi < 73 && q.alpha >= 0.010)
+      ? { stopATR: 2.8, tpATR: 2.6, maxHold: 60 } : null
+  },
+  momentum: {
+    name: 'قائد الألفا النسبية',
+    desc: 'يختار أقوى 4 عملات تفوقاً مقطعيّاً ضد متوسط السوق (Residual Alpha) عند إغلاق 4س صاعد؛ وقف 2.8×ATR وهدف +2.6×ATR',
+    entry: q => (!q.idioDump && q.bullBar && q.bos && q.rsRank <= 4 && q.resid24 > 0.018 && q.resid72 > 0.020 && q.rsi < 72 && q.alpha >= 0.0095)
+      ? { stopATR: 2.8, tpATR: 2.6, maxHold: 60 } : null
+  }
+};
+
+const SUPPORT = {
+  trend: q => q.c4 > q.e50 && q.m.vr >= 1.02,
+  meanrev: q => q.m.vt >= 1.12 || q.m.r18 < -0.03,
+  breakout: q => q.bos > 0 && (!q.hasTB || q.flowAccel >= 0),
+  momentum: q => q.resid24 > 0.005
+};
+
+function newState() {
+  const a = {};
+  for (const k in AGENTS) a[k] = { cash: START, pos: {}, trades: [], eq: [], cool: {} };
+  return { start: START, t: 0, agents: a, bench: { eq: [] }, v: 2 };
+}
+
+// إدارة الخروج الموحدة المحققة إحصائياً: وقف 2.8×ATR4 + هدف 2.6×ATR4 + وقف متحرك متأخر بعد +2.0×ATR4 + وقف زمني 60س
+function checkExit(p, K, t, holdH) {
+  if (K[3] <= p.stop) return { x: Math.min(p.stop, K[1]), why: p.stop > p.e ? 'وقف ربحي متحرك' : 'وقف خسارة' };
+  if (p.tp && K[2] >= p.tp) return { x: Math.max(p.tp, K[1]), why: 'الهدف' };
+  if ((t - p.t0) / 36e5 >= holdH) return { x: K[4], why: 'وقف زمني 60س' };
+  if (K[2] > p.hi) p.hi = K[2];
+  if (p.hi >= p.e + 2.0 * p.atr) p.stop = Math.max(p.stop, p.hi - 1.4 * p.atr);
+  return null;
+}
+
+const TEAM = { volRef: 0.045, start: 1000, maxPos: 5, slot: 0.20, stopATR: 2.8, tpATR: 2.6, holdH: 60, cooldownH: 8 };
 function newTeam(t0) { return { cash: TEAM.start, start: TEAM.start, pos: {}, trades: [], eq: [], t0, cool: {} }; }
-function teamStep(st, P, I, t, ctxOf, btcUp, ret7) {
-  const T = st.team; if (!T || t <= T.t0) return;
+
+function step(st, P, t) {
+  const I = {};
+  for (const s in P) { const i = P[s].idx.get(t); if (i != null && i > 120) I[s] = i; }
+  const syms = Object.keys(I); if (syms.length < 8) return false;
   const px = s => P[s].K[I[s]][4];
-  // خروج
-  for (const s of Object.keys(T.pos)) {
-    if (!(s in I)) continue; const p = T.pos[s], K = P[s].K[I[s]]; let x = null, why = '';
-    if (K[3] <= p.stop) { x = Math.min(p.stop, K[1]); why = 'وقف خسارة'; }
-    else if (K[2] >= p.tp) { x = Math.max(p.tp, K[1]); why = 'الهدف'; }
-    else if ((t - p.t0) / 36e5 >= TEAM.holdH) { x = K[4]; why = 'وقف زمني 72س'; }
-    if (x != null) { const net = p.q * x * (1 - SLIP) * (1 - FEE); T.cash += net; T.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +x.toFixed(6), pnl: +(net - p.cost).toFixed(2), pct: +((net / p.cost - 1) * 100).toFixed(2), why, by: p.by, stop: p.stop, tp: p.tp }); T.cool[s] = t; delete T.pos[s]; }
+  const is4hClose = Math.floor(t / 36e5) % 4 === 3;
+  const snap = is4hClose ? snapshot4h(P, t - 3 * 36e5) : null;
+
+  for (const k in AGENTS) {
+    const A = st.agents[k], def = AGENTS[k];
+    if (!A.cool) A.cool = {};
+    // 1) فحص الخروج كل ساعة
+    for (const s of Object.keys(A.pos)) {
+      if (!(s in I)) continue;
+      const p = A.pos[s], K = P[s].K[I[s]];
+      const ex = checkExit(p, K, t, p.maxHold || 60);
+      if (ex) {
+        const net = p.q * ex.x * (1 - SLIP) * (1 - FEE);
+        A.cash += net;
+        A.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +ex.x.toFixed(6), pnl: +(net - p.cost).toFixed(2), pct: +((net / p.cost - 1) * 100).toFixed(2), why: ex.why });
+        A.cool[s] = t;
+        delete A.pos[s];
+      }
+    }
+    // 2) الدخول عند إغلاق شمعة 4 ساعات فقط (منع الضجيج داخل الساعة)
+    if (snap) {
+      let eqNow = A.cash; for (const s in A.pos) eqNow += A.pos[s].q * (s in I ? px(s) : A.pos[s].e);
+      for (const s of snap.order) {
+        if (!(s in I) || A.pos[s] || Object.keys(A.pos).length >= MAXPOS) continue;
+        if (A.cool[s] && t - A.cool[s] < 8 * 36e5) continue;
+        const q = snap.Q[s], sig = q ? def.entry(q) : null;
+        if (!sig) continue;
+        const amt = Math.min(A.cash, eqNow / MAXPOS); if (amt < 20) continue;
+        const e = px(s) * (1 + SLIP), qty = amt * (1 - FEE) / e, a = q.atr4;
+        if ((a * sig.stopATR) / e < 0.006) continue;
+        A.cash -= amt;
+        A.pos[s] = { q: qty, e, cost: amt, t0: t, hi: e, atr: a, stopATR: sig.stopATR, stop: e - a * sig.stopATR, tp: e + a * (sig.tpATR || 2.6), maxHold: sig.maxHold || 60 };
+      }
+    }
+    let eq = A.cash; for (const s in A.pos) eq += A.pos[s].q * (s in I ? px(s) : A.pos[s].e);
+    if (is4hClose) A.eq.push([t, +eq.toFixed(2)]);
   }
-  // دخول: تصويت الوكلاء
-  const btc24 = I.BTC ? P.BTC.K[I.BTC][4] / P.BTC.K[I.BTC - 24][4] - 1 : 0;
-  const cand = [];
-  for (const s of Object.keys(I)) {
-    if (T.pos[s] || (T.cool[s] && t - T.cool[s] < TEAM.cooldownH * 36e5)) continue;
-    const ctx = ctxOf(s), full = Object.keys(AGENTS).filter(k => AGENTS[k].entry(ctx)); if (!full.length) continue;
-    const by = full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](ctx))); if (by.length < TEAM.minVotes) continue;
-    const i = I[s], K = P[s].K, cl = K.map(x => x[4]), r = rsi(cl, 14, i);
-    // تحليل إضافي (دروس الاختبار التاريخي): لا مطاردة بعد صعود >10% أسبوع، لا تشبّع شراء، لا دخول وبيتكوين ينهار
-    if (ret7[s] > 0.10 || r >= 74 || btc24 <= -0.05) continue;
-    const a = atr(K, 14, i), e = px(s) * (1 + SLIP), stop = e - a * TEAM.stopATR, tp = e + (e - stop) * TEAM.rr;
-    if ((e - stop) / e < 0.006) continue; // وقف ضيق جداً = ضجيج
-    cand.push({ s, by, stop, tp, e, score: full.length * 20 + by.length * 10 + (ret7[s] > 0 ? 1 : 0) });
+
+  // مرجع المقارنة: شراء وحيازة متساوي الأوزان
+  const B = st.bench; if (!B.base) B.base = {};
+  for (const s of syms) if (!B.base[s]) B.base[s] = px(s);
+  let r = 0; for (const s of syms) r += px(s) / B.base[s];
+  if (is4hClose) B.eq.push([t, +(START * r / syms.length).toFixed(2)]);
+
+  // حساب الفريق الكمي (TEAM)
+  const T = st.team;
+  if (T && t > T.t0) {
+    for (const s of Object.keys(T.pos)) {
+      if (!(s in I)) continue;
+      const p = T.pos[s], K = P[s].K[I[s]];
+      const ex = checkExit(p, K, t, TEAM.holdH);
+      if (ex) {
+        const net = p.q * ex.x * (1 - SLIP) * (1 - FEE);
+        T.cash += net;
+        T.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +ex.x.toFixed(6), pnl: +(net - p.cost).toFixed(2), pct: +((net / p.cost - 1) * 100).toFixed(2), why: ex.why, by: p.by, stop: p.stop, tp: p.tp });
+        T.cool[s] = t;
+        delete T.pos[s];
+      }
+    }
+    if (snap) {
+      let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
+      for (const s of snap.order) {
+        if (Object.keys(T.pos).length >= TEAM.maxPos) break;
+        if (!(s in I) || T.pos[s] || (T.cool[s] && t - T.cool[s] < TEAM.cooldownH * 36e5)) continue;
+        const q = snap.Q[s];
+        if (!q || !q.bullBar || q.idioDump || q.rsi >= 75 || q.alpha < ALPHA_MIN) continue;
+        const full = Object.keys(AGENTS).filter(k => AGENTS[k].entry(q));
+        const by = full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q)));
+        if (by.length < 2 && q.alpha < 0.0115) continue;
+        const e = px(s) * (1 + SLIP), stop = e - q.atr4 * TEAM.stopATR, tp = e + q.atr4 * TEAM.tpATR;
+        if ((e - stop) / e < 0.006) continue;
+        const f = Math.min(1.25, Math.max(0.55, TEAM.volRef / ((e - stop) / e)));
+        const amt = Math.min(T.cash, eq * TEAM.slot * f); if (amt < 20) continue;
+        const qty = amt * (1 - FEE) / e;
+        T.cash -= amt;
+        T.pos[s] = { q: qty, e, cost: amt, t0: t, hi: e, atr: q.atr4, stop, tp, by: by.length ? by : ['breakout', 'momentum'] };
+      }
+    }
+    let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
+    if (new Date(t).getUTCMinutes() === 0) T.eq.push([t, +eq.toFixed(2)]);
   }
-  cand.sort((a, b) => b.score - a.score);
-  let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
-  for (const c of cand) {
-    if (Object.keys(T.pos).length >= TEAM.maxPos) break;
-    const f = Math.min(1.5, Math.max(0.4, TEAM.volRef / ((c.e - c.stop) / c.e))); // حجم أصغر للعملات المتذبذبة
-    const amt = Math.min(T.cash, eq * TEAM.slot * f); if (amt < 20) break;
-    const q = amt * (1 - FEE) / c.e; T.cash -= amt; T.pos[c.s] = { q, e: c.e, cost: amt, t0: t, stop: c.stop, tp: c.tp, by: c.by };
-  }
-  eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
-  if (new Date(t).getUTCMinutes() === 0) T.eq.push([t, +eq.toFixed(2)]);
+  st.t = t;
+  return true;
 }
 
 function summary(st) {
   const out = {};
   for (const k in st.agents) {
     const A = st.agents[k], T = A.trades, w = T.filter(x => x.pnl > 0), l = T.filter(x => x.pnl <= 0);
-    const eq = A.eq.length ? A.eq[A.eq.length - 1][1] : START; let pk = START, dd = 0; for (const [, v] of A.eq) { pk = Math.max(pk, v); dd = Math.max(dd, 1 - v / pk); }
-    out[k] = { name: AGENTS[k].name, equity: eq, ret: +((eq / START - 1) * 100).toFixed(1), trades: T.length, win: T.length ? Math.round(w.length / T.length * 100) : 0, avgW: w.length ? +(w.reduce((a, x) => a + x.pct, 0) / w.length).toFixed(2) : 0, avgL: l.length ? +(l.reduce((a, x) => a + x.pct, 0) / l.length).toFixed(2) : 0, maxDD: +(dd * 100).toFixed(1), open: Object.keys(A.pos).length };
+    const eq = A.eq.length ? A.eq[A.eq.length - 1][1] : START;
+    let pk = START, dd = 0; for (const [, v] of A.eq) { pk = Math.max(pk, v); dd = Math.max(dd, 1 - v / pk); }
+    out[k] = {
+      name: AGENTS[k].name, equity: eq, ret: +((eq / START - 1) * 100).toFixed(1),
+      trades: T.length, win: T.length ? Math.round(w.length / T.length * 100) : 0,
+      avgW: w.length ? +(w.reduce((a, x) => a + x.pct, 0) / w.length).toFixed(2) : 0,
+      avgL: l.length ? +(l.reduce((a, x) => a + x.pct, 0) / l.length).toFixed(2) : 0,
+      maxDD: +(dd * 100).toFixed(1), open: Object.keys(A.pos).length
+    };
   }
-  const b = st.bench.eq; out.bench = { name: 'شراء وحيازة (مرجع)', ret: b.length ? +((b[b.length - 1][1] / START - 1) * 100).toFixed(1) : 0 };
+  const b = st.bench.eq;
+  out.bench = { name: 'شراء وحيازة (مرجع 28 عملة)', ret: b.length ? +((b[b.length - 1][1] / START - 1) * 100).toFixed(1) : 0 };
   return out;
 }
 
-// ---------- جلب الأسعار ----------
 async function fetchK(sym) {
   const hosts = ['https://data-api.binance.vision', 'https://api.binance.com'];
-  for (const h of hosts) { try { const r = await fetch(`${h}/api/v3/klines?symbol=${sym}USDT&interval=1h&limit=1000`); if (!r.ok) continue; const j = await r.json(); return j.map(x => [x[0], +x[1], +x[2], +x[3], +x[4], +x[5], +x[9]]); } catch (e) { } }
+  for (const h of hosts) {
+    try {
+      const r = await fetch(`${h}/api/v3/klines?symbol=${sym}USDT&interval=1h&limit=1000`);
+      if (!r.ok) continue;
+      const j = await r.json();
+      return j.map(x => [x[0], +x[1], +x[2], +x[3], +x[4], +x[5], +x[9]]);
+    } catch (e) { }
+  }
   return null;
 }
 
 (async () => {
-  const replay = process.argv.includes('--replay');
+  const replay = process.argv.includes('--replay'), init = process.argv.includes('--init');
+  const histDir = process.env.HIST_DIR || path.join(ROOT, 'data');
   let H = {};
-  if (replay) { for (const s of COINS) H[s] = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', s + '.json'), 'utf8')); }
-  else { for (const s of COINS) { const K = await fetchK(s); if (K) H[s] = K.slice(0, -1); } } // آخر شمعة غير مغلقة تُهمل
+  if (replay || init) {
+    for (const s of COINS) {
+      const fp = path.join(histDir, s + '.json');
+      if (fs.existsSync(fp)) H[s] = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    }
+  } else {
+    for (let i = 0; i < COINS.length; i += 7) {
+      const batch = COINS.slice(i, i + 7);
+      const res = await Promise.all(batch.map(fetchK));
+      batch.forEach((s, idx) => { if (res[idx]) H[s] = res[idx].slice(0, -1); });
+    }
+  }
   const P = prep(H);
   const ref = P.BTC; if (!ref) { console.error('no BTC data'); process.exit(1); }
-  let st = (!replay && fs.existsSync(STATE)) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : newState();
-  if (!st.team) st.team = newTeam(replay ? ref.K[ref.K.length - 1501][0] : ref.K[ref.K.length - 1][0]);
+  let st = (!replay && !init && fs.existsSync(STATE)) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : null;
+  if (!st || st.v !== 2) st = newState();
+  const lookback = process.env.FULL_HIST === '1' ? ref.K.length : 1500;
+  if (!st.team) {
+    const idx0 = Math.max(500, ref.K.length - lookback - 1);
+    st.team = newTeam((replay || init || st.t === 0) ? ref.K[idx0][0] : ref.K[ref.K.length - 1][0]);
+  }
   const times = ref.K.map(x => x[0]).filter(t => t > st.t);
-  const from = replay ? times.length - 1500 : 0;
-  let n = 0; for (let j = Math.max(0, from); j < times.length; j++) if (step(st, P, times[j])) n++;
+  const from = (replay || init || st.t === 0) ? Math.max(500, times.length - lookback) : 0;
+  let n = 0;
+  for (let j = from; j < times.length; j++) if (step(st, P, times[j])) n++;
   for (const k in st.agents) { const A = st.agents[k]; A.trades = A.trades.slice(-300); A.eq = A.eq.slice(-1500); }
-  st.bench.eq = st.bench.eq.slice(-1500); st.team.trades = st.team.trades.slice(-300); st.team.eq = st.team.eq.slice(-1500); st.upd = Date.now(); st.summary = summary(st);
+  st.bench.eq = st.bench.eq.slice(-1500);
+  st.team.trades = st.team.trades.slice(-300);
+  st.team.eq = st.team.eq.slice(-1500);
+  st.upd = Date.now();
+  st.summary = summary(st);
   st.agentInfo = Object.fromEntries(Object.entries(AGENTS).map(([k, v]) => [k, { name: v.name, desc: v.desc }]));
-  console.log(`processed ${n} candles`); console.table(st.summary); { const T = st.team; let e = T.cash; for (const k in T.pos) e += T.pos[k].cost; console.log('TEAM trades', T.trades.length, 'wins', T.trades.filter(x => x.pnl > 0).length, 'open', Object.keys(T.pos).length, 'cash', T.cash.toFixed(0), 'pnl closed', T.trades.reduce((a, x) => a + x.pnl, 0).toFixed(1)); }
+  console.log(`processed ${n} candles`);
+  console.table(st.summary);
+  {
+    const T = st.team; let e = T.cash;
+    for (const k in T.pos) e += T.pos[k].q * (P[k] ? P[k].K[P[k].K.length - 1][4] : T.pos[k].e);
+    const wins = T.trades.filter(x => x.pnl > 0).length;
+    console.log('TEAM trades', T.trades.length, 'wins', wins, `(${T.trades.length ? Math.round(wins / T.trades.length * 100) : 0}%)`, 'open', Object.keys(T.pos).length, 'equity', e.toFixed(1), 'pnl closed', T.trades.reduce((a, x) => a + x.pnl, 0).toFixed(1));
+  }
   if (replay) fs.writeFileSync(path.join(ROOT, 'data', 'agents-replay.json'), JSON.stringify(st.summary, null, 1));
-  else { fs.writeFileSync(STATE, JSON.stringify(st)); }
+  else fs.writeFileSync(STATE, JSON.stringify(st));
 })();

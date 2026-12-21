@@ -1,5 +1,5 @@
 // تنفيذ توصيات الشراء في الموقع بمال حقيقي على Binance (سبوت فقط، بدون رافعة).
-// الإشارة: state/recs.json (يكتبه tools/watch.js من محرك التوصيات نفسه). الخروج: أمر OCO حقيقي (هدف 1 + وقف خسارة) + وقف زمني 72 ساعة.
+// الإشارة: state/recs.json (يكتبه tools/watch.js من محرك التوصيات نفسه). الخروج: أمر OCO حقيقي (هدف 1 + وقف خسارة) + وقف زمني 60 ساعة.
 // الافتراضي: وضع تجريبي (إشعارات فقط، بدون أي أمر). التفعيل: LIVE_ENABLED=1 + أسرار BINANCE_KEY / BINANCE_SECRET (صلاحية تداول فقط، بدون سحب).
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
@@ -7,7 +7,7 @@ const LIVE = process.env.LIVE_ENABLED === '1';
 const BUDGET = +(process.env.LIVE_BUDGET || 20);
 const ORDER = +(process.env.LIVE_ORDER || 6.5);
 const MAXOPEN = Math.max(1, Math.min(3, Math.floor(BUDGET / ORDER)));
-const KILL = BUDGET * 0.3, HOLD_H = 72, COOL_H = 24, MINCONV = +(process.env.LIVE_MINCONV || 28);
+const KILL = BUDGET * 0.3, HOLD_H = 60, COOL_H = 12, MINCONV = +(process.env.LIVE_MINCONV || 28);
 const BASE = process.env.BINANCE_BASE || 'https://api.binance.com', PUB = 'https://data-api.binance.vision';
 const KEY = process.env.BINANCE_KEY || '', SEC = process.env.BINANCE_SECRET || '';
 const SD = path.join(ROOT, 'state'), STATE = path.join(SD, 'live.json'), RECS = path.join(SD, 'recs.json');
@@ -52,7 +52,7 @@ const free = async s => { const b = (await api('GET', '/api/v3/account')).balanc
         if (lp.listId) await api('DELETE', '/api/v3/orderList', { symbol: s + 'USDT', orderListId: lp.listId });
         const f = await filters(s), q = floorTo(Math.min(await free(s), lp.qty), f.step);
         if (+q >= f.minQty) { const o = await api('POST', '/api/v3/order', { symbol: s + 'USDT', side: 'SELL', type: 'MARKET', quantity: q }); L.realized += +o.cummulativeQuoteQty * 0.999 - lp.cost; }
-        L.cool[s] = now; delete L.pos[s]; msgs.push(`${s}: وقف زمني (72 ساعة) وتم البيع`);
+        L.cool[s] = now; delete L.pos[s]; msgs.push(`${s}: وقف زمني (${HOLD_H} ساعة) وتم البيع`);
       }
     } catch (e) { log('monitor error', s, e.message); }
   }
