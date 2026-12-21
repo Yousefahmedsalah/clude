@@ -1,0 +1,57 @@
+name: bybit-bot
+on:
+  schedule:
+    - cron: '5 * * * *'
+  workflow_dispatch:
+    inputs:
+      live:
+        description: 'تنفيذ صفقات حقيقية؟ (false = محاكاة آمنة DRY_RUN)'
+        required: false
+        default: ''
+      max_budget:
+        description: 'سقف الميزانية بالدولار (مثلاً 500، أو 0 لكامل الرصيد)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bybit-bot
+  cancel-in-progress: false
+
+jobs:
+  trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Restore private bot state
+        uses: actions/cache/restore@v4
+        with:
+          path: .bybit-state.json
+          key: bybit-state-${{ github.run_id }}
+          restore-keys: |
+            bybit-state-
+
+      - name: Run Bybit Quant Spot Bot
+        run: node tools/bybit-bot.js
+        env:
+          BYBIT_API_KEY: ${{ secrets.BYBIT_API_KEY }}
+          BYBIT_API_SECRET: ${{ secrets.BYBIT_API_SECRET }}
+          BYBIT_MODE: ${{ vars.BYBIT_MODE || 'live' }}
+          BYBIT_LIVE: ${{ inputs.live || vars.BYBIT_LIVE || 'false' }}
+          MAX_BUDGET_USD: ${{ inputs.max_budget || vars.MAX_BUDGET_USD || '500' }}
+          MAX_POS: ${{ vars.MAX_POS || '4' }}
+          MAX_DD_PCT: ${{ vars.MAX_DD_PCT || '15' }}
+
+      - name: Save private bot state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .bybit-state.json
+          key: bybit-state-${{ github.run_id }}
