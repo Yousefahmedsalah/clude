@@ -307,6 +307,15 @@ footer{color:var(--mut);font-size:13px;padding:24px 0 40px}
       <button class="btn pri" type="submit">أضف للمحفظة</button>
     </form>
   </div>
+  <div class="card" style="border-inline-start:4px solid var(--acc)"><h2>مزامنة تلقائية خاصة من بوت Bybit</h2>
+    <p class="muted small" style="margin:4px 0 10px">اربط معرّف الـ Secret Gist الخاص ببوتك مرة واحدة، وستتحدث محفظتك (النقد + العملات + الصفقات) تلقائياً على موبايلك ولابتوبك بخصوصية تامة لا يراها أحد غيرك.</p>
+    <div class="form">
+      <label class="f" style="flex:1;min-width:220px">معرّف أو رابط Secret Gist<input type="text" id="pfGistId" placeholder="الصق الـ Gist ID الذي طبعه البوت هنا"></label>
+      <button class="btn pri" type="button" id="pfGistSync">حفظ ومزامنة الآن</button>
+      <button class="btn" type="button" id="pfGistClear">إلغاء الربط</button>
+    </div>
+    <p class="small muted" id="pfGistMsg" style="margin:8px 0 0"></p>
+  </div>
   <div class="card"><details><summary style="cursor:pointer;color:var(--mut)">نقل المحفظة بين النسخ (نسخ ولصق)</summary>
       <p class="muted small" style="margin:8px 0">محفظتك تُحفظ داخل كل نسخة على حدة (الرابط داخل Claude وموقع github.io). انسخ بياناتها من نسخة والصقها في الأخرى.</p>
       <div class="row"><button class="btn" id="pfExport" type="button">انسخ بيانات محفظتي</button> <button class="btn" id="pfAlertCfg" type="button">انسخ إعدادات تنبيهات الجوال</button></div>
@@ -1191,8 +1200,29 @@ const LW={};
 function watchSignals(){try{const syms=new Set([S.sym,...S.pf.holds.map(x=>x.sym)]);for(const k of syms){if(!S.data[k])continue;const R=recommend(getA(k,S.f)),prev=LW[k];LW[k]=R.label;
   if(prev&&prev!==R.label){const held=S.pf.holds.some(x=>x.sym===k);toast((held?'عملة في محفظتك: ':'')+k+' تغيّرت توصيتها من «'+prev+'» إلى «'+R.label+'» ('+sn(R.score)+')',R.score>=15?'u':R.score<=-15?'d':'')}}}catch(e){}}
 
-/* ============ نقل المحفظة ============ */
+/* ============ نقل المحفظة ومزامنة بوت Bybit ============ */
+function parseGistId(s){const t=String(s||'').trim();if(!t)return '';const m=t.match(/[a-f0-9]{20,40}/i);return m?m[0]:t}
+async function syncBybitGist(quiet){
+  const raw=LS.get('mr.bybitGist',''),id=parseGistId(raw),m=$('pfGistMsg');
+  if(!id){if(!quiet&&m){m.className='small dn';m.textContent='أدخل معرّف أو رابط الـ Secret Gist أولاً.'}return}
+  if(m&&!quiet){m.className='small muted';m.textContent='جارٍ المزامنة من Bybit...'}
+  try{
+    const r=await fetch('https://api.github.com/gists/'+encodeURIComponent(id)+'?t='+Date.now(),{headers:{'Accept':'application/vnd.github+json'}});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const g=await r.json(),f=g.files&&(g.files['bybit-portfolio.json']||Object.values(g.files)[0]);
+    if(!f||!f.content)throw new Error('لم يُعثر على ملف bybit-portfolio.json داخل الـ Gist');
+    const j=JSON.parse(f.content);
+    if(!j||!Array.isArray(j.holds))throw new Error('صيغة بيانات المحفظة غير صحيحة');
+    const holds=j.holds.filter(x=>S.data[x.sym]&&+x.qty>0&&+x.avg>0).map(x=>({id:uid(),sym:x.sym,qty:+x.qty,avg:+x.avg}));
+    S.pf={cash:Math.max(0,+j.cash||0),holds};savePF();renderAll();
+    if(m){m.className='small up';m.textContent='✓ تمت المزامنة ('+(j.live?'حقيقي LIVE':'محاكاة DRY_RUN')+') · إجمالي Bybit: $'+fn(j.totalEquity||0,2)+' · نقد متاح: $'+fn(j.cash||0,2)+' · '+holds.length+' عملات · آخر تحديث: '+(j.upd?new Date(j.upd).toLocaleString('ar-EG'):'الآن')}
+  }catch(e){if(m&&!quiet){m.className='small dn';m.textContent='تعذّرت المزامنة: '+e.message}}
+}
 function setupChat(){
+  if($('pfGistId'))$('pfGistId').value=LS.get('mr.bybitGist','');
+  if($('pfGistSync'))$('pfGistSync').onclick=()=>{const v=$('pfGistId').value.trim();LS.set('mr.bybitGist',v);syncBybitGist(false)};
+  if($('pfGistClear'))$('pfGistClear').onclick=()=>{LS.set('mr.bybitGist','');if($('pfGistId'))$('pfGistId').value='';if($('pfGistMsg')){$('pfGistMsg').className='small muted';$('pfGistMsg').textContent='تم إلغاء الربط.'}};
+  if(LS.get('mr.bybitGist','')){setTimeout(()=>syncBybitGist(true),1200);setInterval(()=>{if(LS.get('mr.bybitGist',''))syncBybitGist(true)},5*60*1000)}
   $('pfExport').onclick=async()=>{const t=JSON.stringify(S.pf);try{await navigator.clipboard.writeText(t);$('pfExport').textContent='تم النسخ'}catch(e){$('pfImpText').value=t;$('pfExport').textContent='انسخ النص من الخانة أسفله'}setTimeout(()=>$('pfExport').textContent='انسخ بيانات محفظتي',2500)};
   $('pfAlertCfg').onclick=async()=>{const P=pfAnalyze(),n=x=>+(+x).toPrecision(6);const j={cash:+S.pf.cash||0,holds:P.rows.map(r=>({sym:r.p.sym,qty:r.p.qty,avg:n(r.p.avg),stop:n(r.stop),t1:n(r.tp1),t2:n(r.tp2)}))},t=JSON.stringify(j);
     try{await navigator.clipboard.writeText(t);$('pfAlertCfg').textContent='تم النسخ'}catch(e){$('pfImpText').value=t;$('pfAlertCfg').textContent='انسخ النص من الخانة أسفله'}setTimeout(()=>$('pfAlertCfg').textContent='انسخ إعدادات تنبيهات الجوال',2500)};

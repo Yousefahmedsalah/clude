@@ -515,6 +515,69 @@ async function fetchIntel() {
   }
 
   st.trades = st.trades.slice(-200);
+
+  // 7) مزامنة المحفظة والصفقات مع الموقع عبر Secret Gist خاص (لا يراه غيرك)
+  try {
+    if (LIVE && API_KEY && API_SECRET) {
+      try { wallet = await getWallet(); } catch (e) { }
+    }
+    const holds = [];
+    for (const sym of Object.keys(wallet.coins || {})) {
+      if (sym === 'USDT') continue;
+      const c = wallet.coins[sym];
+      if (!c || !(c.total > 0) || c.usdValue < 1) continue;
+      const bp = st.pos[sym];
+      const px = tickers[sym + 'USDT'] || (c.usdValue / c.total) || 0;
+      holds.push({
+        sym,
+        qty: +c.total.toPrecision(8),
+        avg: +(bp ? bp.e : px).toPrecision(6),
+        stop: bp ? +bp.stop.toPrecision(6) : 0,
+        tp: bp ? +bp.tp.toPrecision(6) : 0,
+        byBot: !!bp
+      });
+    }
+    const pfPayload = {
+      v: 1,
+      upd: Date.now(),
+      mode: MODE,
+      live: LIVE,
+      totalEquity: +wallet.totalEquity.toFixed(2),
+      cash: +wallet.usdtFree.toFixed(2),
+      holds,
+      trades: st.trades.slice(-50)
+    };
+    fs.writeFileSync(path.join(process.cwd(), 'bybit-portfolio.json'), JSON.stringify(pfPayload, null, 2));
+    const gistToken = (process.env.GIST_TOKEN || '').trim();
+    if (gistToken) {
+      const gid = (process.env.GIST_ID || st.gistId || '').trim();
+      const url = gid ? `https://api.github.com/gists/${gid}` : 'https://api.github.com/gists';
+      const method = gid ? 'PATCH' : 'POST';
+      const body = {
+        description: 'Bybit Bot Private Portfolio Sync',
+        public: false,
+        files: { 'bybit-portfolio.json': { content: JSON.stringify(pfPayload) } }
+      };
+      const gr = await fetch(url, {
+        method,
+        headers: {
+          'Authorization': `Bearer ${gistToken}`,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'bybit-quant-bot'
+        },
+        body: JSON.stringify(body)
+      });
+      const gj = await gr.json();
+      if (!gr.ok) throw new Error(gj.message || `HTTP ${gr.status}`);
+      st.gistId = gj.id;
+      if (!gid) console.log(`[GIST SYNC] Created Secret Gist! Paste this ID in your site (محفظتي -> مزامنة بوت Bybit): ${gj.id}`);
+      else console.log(`[GIST SYNC] Updated Secret Gist ${gj.id} | cash=$${pfPayload.cash} | holds=${holds.length}`);
+    }
+  } catch (e) {
+    console.warn(`[GIST SYNC WARN] ${e.message}`);
+  }
+
   saveState(st);
   console.log(`Done | open positions: ${Object.keys(st.pos).join(', ') || 'none'} | closed trades: ${st.trades.length}`);
 })();
