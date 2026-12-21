@@ -349,13 +349,37 @@ async function placeSpotSell(inst, baseQty, why) {
   }, true);
 }
 
+// حارس تكدس الرافعة (نفس الحارس في الموقع من data/intel.json المحدّث كل ساعة)
+async function fetchIntel() {
+  const urls = [
+    process.env.INTEL_URL || 'https://yousefahmedsalah.github.io/clude/data/intel.json'
+  ];
+  for (const u of urls) {
+    try {
+      const r = await fetch(`${u}?${Date.now()}`);
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.ts && Date.now() - j.ts <= 8 * 36e5 && j.coins) return j;
+      }
+    } catch (e) { }
+  }
+  try {
+    const fp = path.join(ROOT, 'data', 'intel.json');
+    if (fs.existsSync(fp)) {
+      const j = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      if (j && j.ts && Date.now() - j.ts <= 8 * 36e5 && j.coins) return j;
+    }
+  } catch (e) { }
+  return null;
+}
+
 (async () => {
   console.log(`=== Bybit Quant Spot Bot | mode=${MODE} | LIVE=${LIVE} | maxBudget=$${MAX_BUDGET || 'ALL'} | maxPos=${MAX_POS} ===`);
   const st = loadState();
 
-  // 1) جلب قواعد العملات والأسعار اللحظية من Bybit
-  const [instMap, tickers] = await Promise.all([getSpotInstruments(), getSpotTickers()]);
-  console.log(`Loaded ${Object.keys(instMap).length} Bybit USDT spot instruments.`);
+  // 1) جلب قواعد العملات والأسعار اللحظية من Bybit + حارس تكدس العقود العامة
+  const [instMap, tickers, intel] = await Promise.all([getSpotInstruments(), getSpotTickers(), fetchIntel()]);
+  console.log(`Loaded ${Object.keys(instMap).length} Bybit USDT spot instruments | intel guard: ${intel ? 'ACTIVE' : 'offline'}`);
 
   // 2) جلب بيانات الشموع (28 عملة)
   const H = {};
@@ -437,6 +461,11 @@ async function placeSpotSell(inst, baseQty, why) {
   for (const s of snap.order) {
     const q = snap.Q[s];
     if (!q || !q.bullBar || q.idioDump || q.rsi >= 75 || q.alpha < ALPHA_MIN) continue;
+    const ic = intel && intel.coins ? intel.coins[s] : null;
+    if (ic && ic.deriv && ic.deriv.s != null && ic.deriv.s <= -35) {
+      console.log(`[SKIP TRAP] ${s}: leverage trap detected on OKX derivatives (s=${ic.deriv.s})`);
+      continue;
+    }
     const full = Object.keys(AGENTS).filter(k => AGENTS[k](q));
     const by = full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q)));
     if (by.length < 2 && q.alpha < 0.0115) continue;
