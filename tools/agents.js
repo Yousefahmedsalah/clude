@@ -160,6 +160,13 @@ const AGENTS = {
     desc: 'يختار أقوى 4 عملات تفوقاً مقطعيّاً ضد متوسط السوق (Residual Alpha) عند إغلاق 4س صاعد؛ وقف 2.8×ATR وهدف +2.6×ATR',
     entry: q => (!q.idioDump && q.bullBar && q.bos && q.rsRank <= 4 && q.resid24 > 0.018 && q.resid72 > 0.020 && q.rsi < 72 && q.alpha >= 0.0095)
       ? { stopATR: 2.8, tpATR: 2.6, maxHold: 60 } : null
+  },
+  bold: {
+    name: 'التركيز الجريء (Top Alpha)',
+    desc: 'يركّز كامل رأس المال (100%) على أقوى 3 صفقات فقط بأعلى ألفا كمية (≥ 1.15%) مع كسر قمة 4س؛ وقف 2.8×ATR وهدف +3.0×ATR',
+    maxPos: 3,
+    entry: q => (!q.idioDump && q.bullBar && q.bos && q.alpha >= 0.0115 && q.rsi < 74)
+      ? { stopATR: 2.8, tpATR: 3.0, maxHold: 60 } : null
   }
 };
 
@@ -167,7 +174,8 @@ const SUPPORT = {
   trend: q => q.c4 > q.e50 && q.m.vr >= 1.02,
   meanrev: q => q.m.vt >= 1.12 || q.m.r18 < -0.03,
   breakout: q => q.bos > 0 && (!q.hasTB || q.flowAccel >= 0),
-  momentum: q => q.resid24 > 0.005
+  momentum: q => q.resid24 > 0.005,
+  bold: q => q.alpha >= 0.0115 && q.bos > 0
 };
 
 function newState() {
@@ -186,7 +194,7 @@ function checkExit(p, K, t, holdH) {
   return null;
 }
 
-const TEAM = { volRef: 0.045, start: START, maxPos: 5, slot: 0.20, stopATR: 2.8, tpATR: 2.6, holdH: 60, cooldownH: 8 };
+const TEAM = { start: START, maxPos: 4, slot: 0.25, stopATR: 2.8, tpATR: 2.6, holdH: 60, cooldownH: 8 };
 function newTeam(t0) { return { cash: TEAM.start, start: TEAM.start, pos: {}, trades: [], eq: [], t0, cool: {} }; }
 
 function step(st, P, t) {
@@ -198,7 +206,7 @@ function step(st, P, t) {
   const snap = is4hClose ? snapshot4h(P, t - 3 * 36e5) : null;
 
   for (const k in AGENTS) {
-    const A = st.agents[k], def = AGENTS[k];
+    const A = st.agents[k], def = AGENTS[k], mPos = def.maxPos || MAXPOS;
     if (!A.cool) A.cool = {};
     // 1) فحص الخروج كل ساعة
     for (const s of Object.keys(A.pos)) {
@@ -217,11 +225,11 @@ function step(st, P, t) {
     if (snap) {
       let eqNow = A.cash; for (const s in A.pos) eqNow += A.pos[s].q * (s in I ? px(s) : A.pos[s].e);
       for (const s of snap.order) {
-        if (!(s in I) || A.pos[s] || Object.keys(A.pos).length >= MAXPOS) continue;
+        if (!(s in I) || A.pos[s] || Object.keys(A.pos).length >= mPos) continue;
         if (A.cool[s] && t - A.cool[s] < 8 * 36e5) continue;
         const q = snap.Q[s], sig = q ? def.entry(q) : null;
         if (!sig) continue;
-        const amt = Math.min(A.cash, eqNow / MAXPOS); if (amt < 20) continue;
+        const amt = Math.min(A.cash, eqNow / mPos); if (amt < 20) continue;
         const e = px(s) * (1 + SLIP), qty = amt * (1 - FEE) / e, a = q.atr4;
         if ((a * sig.stopATR) / e < 0.006) continue;
         A.cash -= amt;
@@ -238,7 +246,7 @@ function step(st, P, t) {
   let r = 0; for (const s of syms) r += px(s) / B.base[s];
   if (is4hClose) B.eq.push([t, +(START * r / syms.length).toFixed(2)]);
 
-  // حساب الفريق الكمي (TEAM)
+  // حساب الفريق الكمي (TEAM) — توزيع 100% من رأس المال على أقوى 4 صفقات مؤكدة (25% لكل عملة)
   const T = st.team;
   if (T && t > T.t0) {
     for (const s of Object.keys(T.pos)) {
@@ -265,8 +273,7 @@ function step(st, P, t) {
         if (by.length < 2 && q.alpha < 0.0115) continue;
         const e = px(s) * (1 + SLIP), stop = e - q.atr4 * TEAM.stopATR, tp = e + q.atr4 * TEAM.tpATR;
         if ((e - stop) / e < 0.006) continue;
-        const f = Math.min(1.25, Math.max(0.55, TEAM.volRef / ((e - stop) / e)));
-        const amt = Math.min(T.cash, eq * TEAM.slot * f); if (amt < 20) continue;
+        const amt = Math.min(T.cash, eq * TEAM.slot); if (amt < 20) continue;
         const qty = amt * (1 - FEE) / e;
         T.cash -= amt;
         T.pos[s] = { q: qty, e, cost: amt, t0: t, hi: e, atr: q.atr4, stop, tp, by: by.length ? by : ['breakout', 'momentum'] };

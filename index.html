@@ -520,7 +520,7 @@ const CACHE=new Map();
 S.pf=LS.get('mr.pf',{cash:0,holds:[]});
 const IMG={blob:null,url:null};
 function limits(){const L=LS.get('mr.limits',{});const n=(v,d,lo,hi)=>{v=+v;return isFinite(v)&&v>=lo&&v<=hi?v:d};
-  return {maxPct:n(L.maxPct,25,1,100),buf:n(L.buf,30,0,95),maxOrder:n(L.maxOrder,0,0,1e9),block:new Set(String(L.block||'').toUpperCase().split(/[\s,،]+/).filter(Boolean))}}
+  return {cap:n(L.cap,500,10,1e9),maxCoins:Math.round(n(L.maxCoins,4,1,10)),maxPct:n(L.maxPct,25,1,100),buf:n(L.buf,0,0,95),maxOrder:n(L.maxOrder,0,0,1e9),block:new Set(String(L.block||'').toUpperCase().split(/[\s,،]+/).filter(Boolean))}}
 function loadData(){
   S.data={};for(const d of DEMO)S.data[d.s]={name:d.n,base:genDemo(d),baseMs:3600e3,demo:true,src:'demo'};
   const cu=LS.get('mr.custom',{});
@@ -1600,7 +1600,7 @@ function buyGate(o,LM){
   if(o.row&&o.row.w>=LM.maxPct)F.push('وزنها في محفظتك '+o.row.w.toFixed(0)+'% وهو بلغ حدك الأقصى '+LM.maxPct+'%.');
   return F}
 function buildRecs(){
-  const LM=limits(),P=pfAnalyze(),cash=+S.pf.cash||0,hyp=!(P.total>0),capital=P.total>0?P.total:1000;
+  const LM=limits(),P=pfAnalyze(),cash=+S.pf.cash||0,hyp=!(P.total>0),capital=P.total>0?P.total:LM.cap;
   const held=new Map(P.rows.map(r=>[r.p.sym,r])),cands=[];
   for(const sym of Object.keys(S.data)){const o=mkCand(sym,held.get(sym));if(o)cands.push(o)}
   // الشراء (المحرك الكمي متعدد العوامل على شموع 4 ساعات مغلقة)
@@ -1617,10 +1617,10 @@ function buildRecs(){
     o.early=false;
     buys.push(Object.assign(o,{stop,risk,t1,t2,t3,rr}))}
   buys.sort((a,b)=>((b.Q?b.Q.alpha:0)-(a.Q?a.Q.alpha:0))||(b.conv-a.conv));
-  const top=buys.slice(0,5);const bf=1-LM.buf/100;let budget=hyp?capital*bf:cash*bf,left=budget;const reserve=hyp?capital*(1-bf):cash-budget;
+  const top=buys.slice(0,LM.maxCoins);const bf=1-LM.buf/100;let budget=hyp?capital*bf:cash*bf,left=budget;const reserve=hyp?capital*(1-bf):cash-budget;
+  const perSlot=top.length?budget/top.length:0;
   for(const b of top){
-    const riskBudget=capital*.012*(b.conf==='عالية'?1:b.conf==='متوسطة'?.8:.55);
-    let amt=riskBudget/b.risk*b.c;amt=Math.min(amt,capital*LM.maxPct/100);
+    let amt=Math.min(perSlot,capital*LM.maxPct/100);
     if(b.row)amt=Math.min(amt,Math.max(0,(LM.maxPct/100-b.row.w/100)*capital));
     if(LM.maxOrder>0)amt=Math.min(amt,LM.maxOrder);amt=Math.min(amt,left);b.amt=amt>=10?amt:0;left-=b.amt}
   const shown=top.filter(b=>b.amt>0||hyp||cash<=0);
@@ -1771,7 +1771,7 @@ function renderRecs(){
       h('div',{class:'tile'},h('small',null,'عملات تحت المراقبة'),h('b',{class:'mono'},B.watch.length),h('span',{class:'st muted'},'قريبة من عتبة الألفا')),
       h('div',{class:'tile '+(fg?(fg.v<=25?'d':fg.v>=75?'u':''):'')},h('small',null,'الخوف والطمع'),h('b',{class:'mono'},fg?fg.v:'—'),h('span',{class:'st muted'},fg?(FNG_AR[fg.cls]||fg.cls):'غير متاح هنا'))),
     M?h('div',{class:'note',style:'margin-top:10px;font-size:13px'},'طور السوق الكمي الآن (',M.n,' عملة): تذبذب Garman-Klass (24س/5أيام) ',h('b',{class:'mono '+(M.vt>=1.12?'up':'')},M.vt.toFixed(2)+'×'),' · نسبة التباين VR(4) ',h('b',{class:'mono '+(M.vr>1.08?'up':'')},M.vr.toFixed(2)),' · عائد السوق 72س ',h('b',{class:'mono '+(M.r18>=0?'up':'dn')},(M.r18*100).toFixed(1)+'%'),' · اتساع السوق فوق EMA50 ',h('b',{class:'mono'},Math.round(M.b50*100)+'%'),'.'):null,
-    B.hyp?h('p',{class:'note',style:'margin:12px 0 0'},'لا نقد ولا عملات مسجلة عندك، فالمبالغ أدناه محسوبة على رأس مال افتراضي 1,000$. اكتب نقدك وعملاتك في صفحة «محفظتي» لتصير الأرقام لك.'):null,
+    B.hyp?h('p',{class:'note',style:'margin:12px 0 0'},'المبالغ أدناه موزّعة على ميزانية $'+fn(B.capital,0)+' (يمكنك تعديلها مباشرة من «ميزانيتك وتوزيع رأس المال» أدناه أو تسجيل محفظتك الفعلية في «محفظتي»).'):null,
     (!B.hyp&&B.cash<=0&&B.buys.length)?h('p',{class:'note',style:'margin:12px 0 0'},'نقدك صفر، فالمبالغ لرأس مالك الكلي. لتنفيذ الشراء حرر نقداً أولاً من توصيات البيع أدناه.'):null));
   kids.push(h('div',{class:'card'},
     h('label',{class:'row',style:'gap:10px;cursor:pointer'},h('input',{type:'checkbox',checked:halOnly()?'':null,style:'width:20px;height:20px',onchange:e=>{LS.set('mr.halal',e.target.checked);renderRecs()}}),h('b',null,'أقترح عليّ العملات المباحة فقط (28 عملة فورية مفحوصة شرعياً وسيولة عالية)')),
@@ -1786,10 +1786,10 @@ function renderRecs(){
   kids.push(fundCard());
   {const L=LS.get('mr.limits',{}),LM=limits(),save=(k,v)=>{const x=LS.get('mr.limits',{});x[k]=v;LS.set('mr.limits',x);renderRecs()};
     const fld=(lab,k,val,ph,w)=>h('label',{class:'f'},lab,h('input',{type:k==='block'?'text':'number',min:0,step:'any',value:val,placeholder:ph,style:w||'',onchange:e=>save(k,e.target.value)}));
-    kids.push(h('div',{class:'card'},h('h2',null,'حدودك الشخصية'),
-      h('p',{class:'muted small',style:'margin:4px 0 10px'},'التوصيات لا تتجاوز هذه الحدود أبداً: لا يُقترح شراء يخرق الحد الأقصى للعملة أو الصفقة أو النقد الاحتياطي، ولا يُقترح أي عملة تمنعها.'),
-      h('div',{class:'form'},fld('أقصى نسبة لعملة واحدة من محفظتك (%)','maxPct',LM.maxPct,'25'),fld('نقد احتياطي لا تلمسه (%)','buf',LM.buf,'30'),fld('أقصى مبلغ للصفقة الواحدة ($، 0 = بلا حد)','maxOrder',LM.maxOrder,'0'),fld('عملات ممنوعة (فاصلة بينها)','block',L.block||'','مثال: DOT, ATOM')),
-      h('p',{class:'muted small',style:'margin:8px 0 0'},'الحالي: أقصى '+LM.maxPct+'% للعملة، نقد احتياطي '+LM.buf+'%'+(LM.maxOrder>0?'، أقصى صفقة $'+LM.maxOrder:'')+(LM.block.size?'، ممنوع: '+[...LM.block].join(' '):'')+'.')))}
+    kids.push(h('div',{class:'card'},h('h2',null,'ميزانيتك وتوزيع رأس المال على الصفقات'),
+      h('p',{class:'muted small',style:'margin:4px 0 10px'},'يوزّع النظام كامل ميزانيتك المتاحة تلقائياً على أفضل الفرص المؤهلة فقط (بحد أقصى '+LM.maxPct+'% للعملة الواحدة) دون تخفيف شروط الجودة الكمية.'),
+      h('div',{class:'form'},fld('ميزانية التداول ($)','cap',LM.cap,'500'),fld('عدد العملات المستهدف','maxCoins',LM.maxCoins,'4'),fld('أقصى نسبة لعملة واحدة (%)','maxPct',LM.maxPct,'25'),fld('نقد احتياطي (%)','buf',LM.buf,'0'),fld('أقصى مبلغ للصفقة ($، 0 = بلا حد)','maxOrder',LM.maxOrder,'0'),fld('عملات ممنوعة (فاصلة بينها)','block',L.block||'','مثال: DOT, ATOM')),
+      h('p',{class:'muted small',style:'margin:8px 0 0'},'الإعداد الحالي: توزيع حتى '+(100-LM.buf)+'% من $'+fn(B.capital,0)+' على أقوى '+LM.maxCoins+' عملات (حد العملة '+LM.maxPct+'%)'+(LM.maxOrder>0?' · أقصى صفقة $'+LM.maxOrder:'')+(LM.block.size?' · ممنوع: '+[...LM.block].join(' '):'')+'.')))}
   kids.push(h('details',{class:'card'},h('summary',{style:'cursor:pointer;color:var(--acc)'},'كيف أداء المحرك الكمي تاريخياً؟ (اختبار صارم على 19 شهراً · 14,000 ساعة)'),
     h('div',{class:'small',style:'margin-top:8px;line-height:1.9'},
       h('p',{style:'margin:4px 0'},'اختبرنا المحرك بنظام Walk-Forward صارم (بدون أي تسريب مستقبلي، مع احتساب رسوم تداول وانزلاق سعري ذهاباً وإياباً) على 14,000 شمعة ساعة حقيقية (مايو 2025 – ديسمبر 2026) عبر الـ 28 عملة، وقسّمنا البيانات إلى فترتي تدريب واختبار خارج العينة (Out-of-Sample).'),
@@ -1797,9 +1797,16 @@ function renderRecs(){
       h('p',{style:'margin:4px 0'},'سر التفوق الإحصائي: ① التقييم على شموع 4 ساعات مغلقة فقط مع كسر قمة الشمعة السابقة (يمنع الإشارات الوهمية داخل الساعة) ② قياس البنية الزمنية لتذبذب السوق Garman-Klass وتفكيك عائد العملة مقابل السوق (منع شراء العملة التي تنزف منفردة، واقتناص العملات الأقوى تماسكاً بعد استنزاف السيولة أو في طور ثبات الاتجاه VR(4) > 1.08) ③ وقف يتنفس عند 2.8×ATR وعدم خنق الصفقة بنقل الوقف للتعادل قبل الهدف الأول (+2.6×ATR) مع وقف زمني 60 ساعة.'),
       h('p',{style:'margin:4px 0'},'تنبيه أمانة: رغم التفوق الإحصائي الواضح خارج العينة، أسواق الكريبتو عالية المخاطر وأداء الماضي لا يضمن نتائج المستقبل. التزم دائماً بوقف الخسارة وإدارة رأس المال.'))));
   kids.push(h('h2',{style:'margin:8px 0 0'},'فرص الشراء'));
-  if(B.buys.length)B.buys.forEach((b,i)=>kids.push(buyCard(b,i+1,B)));
+  if(B.buys.length){
+    const totBuy=B.buys.reduce((a,b)=>a+(b.amt||0),0);
+    if(totBuy>0)kids.push(h('div',{class:'card',style:'border-inline-start:4px solid var(--acc)'},
+      h('div',{class:'row',style:'justify-content:space-between;flex-wrap:wrap;gap:8px'},h('b',null,'توزيع الميزانية الجاهز على أفضل '+B.buys.length+' صفقات'),h('span',{class:'mono up'},'$'+fn(totBuy,0)+' / $'+fn(B.budget,0)+' ('+Math.round(totBuy/Math.max(1,B.capital)*100)+'%)')),
+      h('div',{class:'row',style:'gap:8px;flex-wrap:wrap;margin-top:8px'},...B.buys.map(b=>h('span',{class:'pill u'},b.sym+': $'+fn(b.amt,0)+' ('+Math.round((b.amt/Math.max(1,B.capital))*100)+'%)'))),
+      B.budget-totBuy>=10?h('p',{class:'muted small',style:'margin:6px 0 0'},'يبقى $'+fn(B.budget-totBuy,0)+' جاهزاً لأول فرصة جديدة تكتمل شروطها، احتراماً لحد '+limits().maxPct+'% للعملة الواحدة.'):null));
+    B.buys.forEach((b,i)=>kids.push(buyCard(b,i+1,B)));
+  }
   else kids.push(h('div',{class:'card'},h('p',{class:'muted'},'لا توجد فرصة شراء مكتملة الشروط الآن. يشترط المحرك الكمي على إغلاق 4 ساعات: ألفا متوقعة ≥ +1.00%، شمعة 4 ساعات مغلقة صاعدة، عدم وجود هبوط منفرد شاذ مقابل السوق، عدم ابتعاد السعر اللحظي عن إغلاق الإشارة، وخلو السوق من فخ تكدس رافعة شرائية. الانتظار وحفظ النقد جزء أساسي من التفوق الكمي.')));
-  if(B.buys.length>1&&B.budget>0)kids.push(h('p',{class:'muted small'},'مجموع الشراء المقترح $'+fn(B.buys.reduce((a,b)=>a+b.amt,0),0)+' من ميزانية $'+fn(B.budget,0)+'، وتبقى '+(B.hyp?'':'$'+fn(B.cash-B.buys.reduce((a,b)=>a+b.amt,0),0)+' ')+'احتياطاً لتعزيز الفرص أو تحمل التذبذب.'));
+  if(B.buys.length>1&&B.budget>0)kids.push(h('p',{class:'muted small'},'مجموع الشراء المقترح $'+fn(B.buys.reduce((a,b)=>a+b.amt,0),0)+' من ميزانية $'+fn(B.budget,0)+(B.budget-B.buys.reduce((a,b)=>a+b.amt,0)>=10?'، ويتبقى $'+fn(B.budget-B.buys.reduce((a,b)=>a+b.amt,0),0)+' لفرص قادمة.':' (توزيع كامل للميزانية المتاحة).')));
   kids.push(h('h2',{style:'margin:8px 0 0'},'توصيات البيع من محفظتك'));
   if(B.sells.length)B.sells.forEach(s=>kids.push(sellCard(s,B)));
   else kids.push(h('div',{class:'card'},h('p',{class:'muted'},P.rows.length?'لا توصية بيع الآن لأي عملة في محفظتك.':'لا عملات في محفظتك.')));
