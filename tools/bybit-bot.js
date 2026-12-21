@@ -50,8 +50,19 @@ function roundStep(val, stepStr) {
 }
 
 // ---------- عميل Bybit v5 API ----------
+let bybitTimeOffset = null;
+async function syncBybitTime() {
+  try {
+    const t0 = Date.now();
+    const r = await fetch(BASE_URL + '/v5/market/time');
+    const j = await r.json();
+    const srvMs = j?.result?.timeNano ? Math.floor(Number(j.result.timeNano) / 1e6)
+      : (j?.time ? Number(j.time) : Number(j?.result?.timeSecond || 0) * 1000);
+    if (srvMs > 1e12) bybitTimeOffset = srvMs - Math.floor((t0 + Date.now()) / 2);
+  } catch (e) { bybitTimeOffset = 0; }
+}
 async function bybitReq(method, endpoint, params = {}, auth = false) {
-  const recvWindow = '10000';
+  const recvWindow = '20000';
   let url = BASE_URL + endpoint;
   let body = '';
   let signPayload = '';
@@ -66,7 +77,8 @@ async function bybitReq(method, endpoint, params = {}, auth = false) {
   const headers = { 'Content-Type': 'application/json' };
   if (auth) {
     if (!API_KEY || !API_SECRET) throw new Error('Missing BYBIT_API_KEY or BYBIT_API_SECRET');
-    const ts = String(Date.now());
+    if (bybitTimeOffset === null) await syncBybitTime();
+    const ts = String(Date.now() + (bybitTimeOffset || 0));
     const sign = crypto.createHmac('sha256', API_SECRET).update(ts + API_KEY + recvWindow + signPayload).digest('hex');
     headers['X-BAPI-API-KEY'] = API_KEY;
     headers['X-BAPI-TIMESTAMP'] = ts;
