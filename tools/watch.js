@@ -8,11 +8,11 @@ if(process.env.TEST==='1'){(async()=>{const r=await fetch('https://ntfy.sh/'+TOP
 (async()=>{const b=await chromium.launch();const p=await b.newPage();
   await p.goto('http://localhost:8124/index.html');
   await p.waitForFunction(()=>Object.values(S.data).filter(d=>d.src==='live').length>=5,null,{timeout:90000}).catch(()=>{});
-  await p.waitForTimeout(8000);
+  await p.waitForTimeout(8000);await p.waitForFunction(()=>COREC.d||COREC.err>0,null,{timeout:15000}).catch(()=>{});
   let PF=null;try{PF=process.env.PORTFOLIO_JSON?JSON.parse(process.env.PORTFOLIO_JSON):null}catch(e){console.log('PORTFOLIO_JSON invalid')}
   const out=await p.evaluate(PF=>{const r=[];if(PF&&Array.isArray(PF.holds))S.pf={cash:+PF.cash||0,holds:PF.holds.map((h,i)=>({id:'w'+i,sym:h.sym,qty:+h.qty,avg:+h.avg}))};
     if(S.pf.holds.length){const P=pfAnalyze(),ov={};for(const h of (PF&&PF.holds)||[])ov[h.sym]=h;
-      for(const q of P.rows){const o=ov[q.p.sym]||{},px=q.px,sym=q.p.sym,stop=+o.stop||q.stop,tg=[['الهدف 1',+o.t1||q.tp1],['الهدف 2',+o.t2||q.tp2]];
+      for(const q of P.rows){if(q.core&&!(+(ov[q.p.sym]||{}).stop))continue;const o=ov[q.p.sym]||{},px=q.px,sym=q.p.sym,stop=+o.stop||q.stop,tg=[['الهدف 1',+o.t1||q.tp1],['الهدف 2',+o.t2||q.tp2]];
         if(px<=stop)r.push({k:'hitstop:'+sym,t:'وصلت وقف الخسارة: '+sym+' عند '+fp(px)+' (الوقف '+fp(stop)+'). راجع أوامرك الآن.',pri:5,ttl:12});
         else if(px<=stop*1.015)r.push({k:'nearstop:'+sym,t:'قربت من وقف الخسارة: '+sym+' عند '+fp(px)+' والوقف '+fp(stop)+'.',pri:5});
         for(const [n,v] of tg){if(!(v>0))continue;
@@ -21,6 +21,7 @@ if(process.env.TEST==='1'){(async()=>{const r=await fetch('https://ntfy.sh/'+TOP
     // التوصيات تُحسب على آخر شمعة مغلقة (نفس منطق الاختبار التاريخي) لتفادي الإشارات الوهمية من الشمعة المفتوحة
     const bak={};for(const k in S.data){const d=S.data[k];if(d.base&&d.base.length&&d.base[d.base.length-1].t+(d.baseMs||36e5)>Date.now()){bak[k]=d.base;d.base=d.base.slice(0,-1)}}CACHE.clear();
     const B=buildRecs();for(const k in bak)S.data[k].base=bak[k];CACHE.clear();
+    for(const x of B.core)if(x.st.since&&Date.now()-x.st.since<1728e5)r.push({k:'core:'+x.sym+':'+x.st.since,t:x.st.on?'الجزء الأساسي: اشترِ '+x.sym+'. أغلقت اليومية فوق متوسط 50 يوماً.':'الجزء الأساسي: بِع كل '+x.sym+'. أغلقت اليومية تحت متوسط 50 يوماً.',pri:5,ttl:72});
     for(const x of B.sells)r.push({k:'sell:'+x.o.sym,t:'توصية بيع: '+x.o.sym+' (بيع '+Math.round(x.pct)+'%). افتح الموقع للتفاصيل.',pri:4});
     for(const h of S.pf.holds){const d=retOver(h.sym,24);if(isFinite(d)&&d<=-.08)r.push({k:'drop:'+h.sym,t:'تحذير: '+h.sym+' نازلة '+(d*100).toFixed(1)+'% خلال 24 ساعة.',pri:5})}
     for(const x of B.buys)if(x.conv>=45&&x.conf!=='منخفضة')r.push({k:'buy:'+x.sym,t:'فرصة شراء: '+x.sym+' (قوة '+x.conv+'). افتح الموقع للتفاصيل.',pri:4});
