@@ -7,7 +7,7 @@ const LIVE = process.env.LIVE_ENABLED === '1';
 const BUDGET = +(process.env.LIVE_BUDGET || 20);
 const ORDER = +(process.env.LIVE_ORDER || 6.5);
 const MAXOPEN = Math.max(1, Math.min(3, Math.floor(BUDGET / ORDER)));
-const KILL = BUDGET * 0.3, HOLD_H = 60, COOL_H = 12, MINCONV = +(process.env.LIVE_MINCONV || 28);
+const KILL = BUDGET * 0.3, HOLD_H = 72, COOL_H = 12, MINCONV = +(process.env.LIVE_MINCONV || 28);
 const BASE = process.env.BINANCE_BASE || 'https://api.binance.com', PUB = 'https://data-api.binance.vision';
 const KEY = process.env.BINANCE_KEY || '', SEC = process.env.BINANCE_SECRET || '';
 const SD = path.join(ROOT, 'state'), STATE = path.join(SD, 'live.json'), RECS = path.join(SD, 'recs.json');
