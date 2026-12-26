@@ -22,24 +22,29 @@ T.forEach((t,k)=>{const a=[];for(const s of syms){const A=S4[s],i=A.map.get(t);i
 const FEE=.001,SL=.0005;
 function sim(o,a,b){a=Date.parse(a);b=Date.parse(b);const mp=o.maxPos||5,slot=o.slot||.22;let cash=1000,peak=1000,dd=0;const pos={},cool={},coolLoss={},tr=[];let eqL=1000;
  for(let k=0;k<M.length;k++){const m=M[k];if(!m||m.t<a||m.t>=b)continue;const ix={};for(const f of m.a)ix[f.s]=f;
-  for(const s in pos){const A=S4[s],i=A.map.get(m.t);if(i==null)continue;const p=pos[s],q=A.B[i];let x=null,isTP=false;if(q.l<=p.stop)x=Math.min(p.stop,q.o);else if(q.h>=p.tp){x=Math.max(p.tp,q.o);isTP=true}else if(k-p.k>=p.hold)x=q.c;
-   if(x!=null){const net=p.q*x*(1-(o.limitTP&&isTP?0:SL))*(1-FEE);cash+=net;const pct=(net/p.cost-1)*100;tr.push({s,t:m.t,k0:p.k,pct,pnl:(net-p.cost)/p.eq*100,mk:p.mk});cool[s]=k;if(pct<-1.5)coolLoss[s]=k;delete pos[s]}
-   else{if(q.h>p.hi)p.hi=q.h;if(o.trail!==0&&p.hi>=p.e+2*p.atr)p.stop=Math.max(p.stop,p.hi-1.4*p.atr)}}
+  for(const s in pos){const A=S4[s],i=A.map.get(m.t);if(i==null)continue;const p=pos[s],q=A.B[i];
+   if(q.l<=p.stop){const x=Math.min(p.stop,q.o),net=p.q*x*(1-SL)*(1-FEE)+p.got;cash+= p.q*x*(1-SL)*(1-FEE);const pct=(net/p.cost-1)*100;tr.push({s,t:m.t,k0:p.k,pct,pnl:(net-p.cost)/p.eq*100,mk:p.mk});cool[s]=k;if(pct<-1.5)coolLoss[s]=k;delete pos[s];continue}
+   if(o.partial&&!p.hit1&&q.h>=p.tp){const x=Math.max(p.tp,q.o),q1=p.q*o.partial,leg=q1*x*(1-(o.limitTP?0:SL))*(1-FEE);cash+=leg;p.got+=leg;p.q-=q1;p.hit1=true;p.stop=Math.max(p.stop,p.e+(o.beAtr??.3)*p.atr);
+    if(q.h>=p.tp2){const x2=Math.max(p.tp2,q.o),leg2=p.q*x2*(1-(o.limitTP?0:SL))*(1-FEE),net=p.got+leg2;cash+=leg2;const pct=(net/p.cost-1)*100;tr.push({s,t:m.t,k0:p.k,pct,pnl:(net-p.cost)/p.eq*100,mk:p.mk});cool[s]=k;delete pos[s];continue}
+    if(k-p.k>=p.hold){const leg2=p.q*q.c*(1-SL)*(1-FEE),net=p.got+leg2;cash+=leg2;const pct=(net/p.cost-1)*100;tr.push({s,t:m.t,k0:p.k,pct,pnl:(net-p.cost)/p.eq*100,mk:p.mk});cool[s]=k;delete pos[s]}continue}
+   let x=null,isTP=false;const curTp=p.hit1?p.tp2:p.tp;if(q.h>=curTp){x=Math.max(curTp,q.o);isTP=true}else if(k-p.k>=p.hold)x=q.c;
+   if(x!=null){const leg=p.q*x*(1-(o.limitTP&&isTP?0:SL))*(1-FEE),net=p.got+leg;cash+=leg;const pct=(net/p.cost-1)*100;tr.push({s,t:m.t,k0:p.k,pct,pnl:(net-p.cost)/p.eq*100,mk:p.mk});cool[s]=k;if(pct<-1.5)coolLoss[s]=k;delete pos[s]}
+   else{if(q.h>p.hi)p.hi=q.h;if(!o.partial&&o.trail!==0&&p.hi>=p.e+2*p.atr)p.stop=Math.max(p.stop,p.hi-1.4*p.atr)}}
   const px=s=>ix[s]?S4[s].c[ix[s].i]:pos[s].e;let eq=cash;for(const s in pos)eq+=pos[s].q*px(s);
   const cands=o.pick(m).filter(c=>!pos[c.f.s]&&!(cool[c.f.s]!=null&&k-cool[c.f.s]<(o.cool??2))&&!(o.lossCool&&coolLoss[c.f.s]!=null&&k-coolLoss[c.f.s]<o.lossCool));
-  if(o.rotateStale&&cands.length>0&&Object.keys(pos).length>=mp){let stS=null,old=1e18;for(const s in pos){const p=pos[s],cur=px(s);if(k-p.k>=9&&cur>=p.e-.6*p.atr&&cur<=p.e+.4*p.atr&&p.k<old){old=p.k;stS=s}}if(stS){const p=pos[stS],net=p.q*px(stS)*(1-SL)*(1-FEE);cash+=net;tr.push({s:stS,t:m.t,k0:p.k,pct:(net/p.cost-1)*100,pnl:(net-p.cost)/p.eq*100});cool[stS]=k;delete pos[stS]}}
+  if(o.rotateStale&&cands.length>0&&Object.keys(pos).length>=mp){let stS=null,old=1e18;for(const s in pos){const p=pos[s],cur=px(s);if(!p.hit1&&k-p.k>=9&&cur>=p.e-.6*p.atr&&cur<=p.e+.4*p.atr&&p.k<old){old=p.k;stS=s}}if(stS){const p=pos[stS],leg=p.q*px(stS)*(1-SL)*(1-FEE),net=p.got+leg;cash+=leg;tr.push({s:stS,t:m.t,k0:p.k,pct:(net/p.cost-1)*100,pnl:(net-p.cost)/p.eq*100});cool[stS]=k;delete pos[stS]}}
   if(Object.keys(pos).length<mp)for(const c of cands){const s=c.f.s;if(Object.keys(pos).length>=mp)break;const amt=Math.min(cash,eq*(c.slot||slot)*(c.w||1));if(amt<20)break;
-   const C=S4[s].c[c.f.i],at=c.f.atr*C,e=C*(1+SL);cash-=amt;pos[s]={q:amt*(1-FEE)/e,e,cost:amt,eq,k,hi:e,atr:at,stop:e-(o.stop||2.8)*at,tp:e+(o.tp||2.6)*at,hold:o.hold||15}}
+   const C=S4[s].c[c.f.i],at=c.f.atr*C,e=C*(1+SL);cash-=amt;pos[s]={q:amt*(1-FEE)/e,got:0,hit1:false,e,cost:amt,eq,k,hi:e,atr:at,stop:e-(o.stop||2.8)*at,tp:e+(o.tp||2.6)*at,tp2:e+(o.tp2||3.1)*at,hold:o.hold||15}}
   eq=cash;for(const s in pos)eq+=pos[s].q*px(s);peak=Math.max(peak,eq);dd=Math.max(dd,1-eq/peak);eqL=eq}
  const w=tr.filter(x=>x.pct>0),gp=w.reduce((p,x)=>p+x.pnl,0),gl=-tr.filter(x=>x.pct<=0).reduce((p,x)=>p+x.pnl,0);
  return {n:tr.length,win:+(w.length/tr.length*100).toFixed(1),pf:+(gp/gl).toFixed(2),avg:+(tr.reduce((p,x)=>p+x.pct,0)/tr.length).toFixed(2),ret:+(eqL/10-100).toFixed(1),dd:+(dd*100).toFixed(0),tr}}
 const v1=m=>m.a.filter(f=>f.bull&&!f.idio&&f.rsi<76&&f.alpha>=.01).map(f=>({f,score:f.alpha})).sort((x,y)=>y.score-x.score);
 const v2=m=>m.a.filter(f=>f.bull&&!f.idio&&f.rsi<76&&f.alpha>=.008&&f.rv<.67).map(f=>({f,score:f.alpha})).sort((x,y)=>y.score-x.score);
-const v3=m=>m.a.filter(f=>f.bull&&f.clv>=.55&&f.tbr6>=.495&&!f.idio&&f.rsi<75&&f.rv<.67&&f.alpha>=.008&&!(m.vt>1.60&&m.bullBreadth<.55)).map(f=>({f,score:f.rank})).sort((x,y)=>y.score-x.score);
+const v3=m=>m.a.filter(f=>f.bull&&f.clv>=.55&&f.tbr6>=.495&&!f.idio&&f.rsi<76&&f.rv<.67&&f.alpha>=.008&&!(m.vt>1.60&&m.bullBreadth<.55)).map(f=>({f,score:f.rank})).sort((x,y)=>y.score-x.score);
 const P={'2022':['2022-03-01','2023-01-01'],'2023':['2023-01-01','2024-01-01'],'2024':['2024-01-01','2025-01-01'],'2025':['2025-01-01','2026-01-01'],'2026':['2026-01-01','2027-01-01'],'2022-2024':['2022-03-01','2025-01-01'],'2025-2026':['2025-01-01','2027-01-01'],'الكل':['2022-03-01','2027-01-01']};
 for(const [n,cfg] of [
   ['v1 السابق: alpha≥1.0%',{pick:v1}],
   ['v2 السابق: alpha≥0.8% + استبعاد الثلث الأكثر تذبذباً',{pick:v2}],
-  ['v3 الحالي (5 مراكز × 22%): + CLV≥55% + TBR6≥49.5% + حارس الانهيار + هدف 2.75×ATR/72س',{pick:v3,tp:2.75,hold:18,lossCool:6,rotateStale:true}],
-  ['v3 التوزيع الكامل (4 مراكز × 26–33% + Limit TP)',{maxPos:4,pick:m=>v3(m).map(c=>({...c,slot:c.score>.02?.33:.26})),tp:2.75,hold:18,lossCool:6,rotateStale:true,limitTP:true}]
+  ['v3 هدف واحد (2.75×ATR / 72س)',{pick:v3,tp:2.75,hold:18,lossCool:6,trail:0}],
+  ['v3.1 الجني المزدوج وقفل الربح (50% @ 2.0×ATR + قفل +0.3×ATR + 50% @ 3.1×ATR + Limit TP)',{maxPos:4,pick:m=>v3(m).map(c=>({...c,slot:c.score>.02?.33:.26})),partial:.5,tp:2.0,tp2:3.1,beAtr:.3,hold:18,lossCool:6,limitTP:true}]
 ]){console.log(n);const o={};for(const k in P){const r=sim(cfg,...P[k]);const sd=Math.sqrt(r.tr.reduce((a,x)=>a+(x.pct-r.avg)**2,0)/r.n);r.t=+(r.avg/sd*Math.sqrt(r.n)).toFixed(2);delete r.tr;o[k]=r}console.table(o)}

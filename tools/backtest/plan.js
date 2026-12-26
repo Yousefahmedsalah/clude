@@ -33,16 +33,23 @@ function market(z){const M=[],T0=Math.min(...syms.map(s=>X[s].B[0].t)),T1=Math.m
     for(const f of a){const re=f.r6-m.r6;f.idio=f.r18-m.r18<-.07&&m.r18>-.02;
       f.alpha=-.005+.021*(m.vt-1)-.026*m.r18+.003*f.rv+.012*re+.003*f.bos+.008*f.flow+(f.bos&&m.r12<-.025&&(f.r12<-.085||f.r18<-.105)?.01:0)+(m.vr>1.08&&m.b50>=.55&&re>.02&&f.bos&&f.rsi>=50&&f.rsi<=68&&f.flow>=.005?.009:0);
       f.rankScore=(f.tbr6-.5)*2+(m.bullBreadth-.5)*.5-.3*f.rank-.2*re}M.push(m)}return M}
-// ===== صفقة سريعة واحدة: وقف 2.8 ATR، هدف tpAtr (2.6 قديم / 2.75 v3)، وقف زمني holdH (60 قديم / 72 v3) =====
-const memo=new Map();function trade(f,o){const tpA=o.tpAtr||2.6,hH=o.holdH||60,tr=!!o.trail,key=`${f.s}:${f.t}:${tpA}:${hH}:${tr?1:0}`;if(memo.has(key))return memo.get(key);
-  const A=X[f.s],i0=A.B[f.i].i1+1,tp=f.c+tpA*f.atr;let r=null,stop=f.c-2.8*f.atr,hi=f.c;
-  for(let j=i0;j<A.n;j++){let x=null;if(A.l[j]<=stop)x=Math.min(stop,A.o[j]);else if(A.h[j]>=tp)x=Math.max(tp,A.o[j]);else if(j-i0+1>=hH)x=A.c[j];
-    if(x!=null){const cash=.999*x*.9995*.999/(f.c*1.0005);r={pct:(cash-1)*100,cash,tx:A.t0+(j+1)*H1};break}
-    hi=Math.max(hi,A.h[j]);if(tr&&hi>=f.c+2*f.atr&&(j-i0)%4===3)stop=Math.max(stop,hi-1.4*f.atr)}memo.set(key,r);return r}
+// ===== صفقة سريعة واحدة: وقف 2.8 ATR، وفي v3.1 جني 50% عند +2.0 ATR مع قفل الوقف عند +0.3 ATR والباقي عند +3.1 ATR أو 72س =====
+const memo=new Map();function trade(f,o){const tpA=o.tpAtr||2.6,tp2A=o.tp2Atr||tpA,part=o.partial||0,beA=o.beAtr??.3,hH=o.holdH||60,tr=!!o.trail;
+  const key=`${f.s}:${f.t}:${tpA}:${tp2A}:${part}:${hH}:${tr?1:0}`;if(memo.has(key))return memo.get(key);
+  const A=X[f.s],i0=A.B[f.i].i1+1,tp1=f.c+tpA*f.atr,tp2=f.c+tp2A*f.atr;let r=null,stop=f.c-2.8*f.atr,hi=f.c,left=1,cashAcc=0,hit1=false;
+  const netX=x=>.999*x*.9995*.999/(f.c*1.0005);
+  for(let j=i0;j<A.n;j++){
+    if(A.l[j]<=stop){cashAcc+=left*netX(Math.min(stop,A.o[j]));r={pct:(cashAcc-1)*100,cash:cashAcc,tx:A.t0+(j+1)*H1};break}
+    if(part>0&&!hit1&&A.h[j]>=tp1){cashAcc+=part*netX(Math.max(tp1,A.o[j]));left-=part;hit1=true;stop=Math.max(stop,f.c+beA*f.atr);
+      if(A.h[j]>=tp2){cashAcc+=left*netX(Math.max(tp2,A.o[j]));r={pct:(cashAcc-1)*100,cash:cashAcc,tx:A.t0+(j+1)*H1};break}}
+    else if(A.h[j]>=(hit1?tp2:tp1)){cashAcc+=left*netX(Math.max(hit1?tp2:tp1,A.o[j]));r={pct:(cashAcc-1)*100,cash:cashAcc,tx:A.t0+(j+1)*H1};break}
+    if(j-i0+1>=hH){cashAcc+=left*netX(A.c[j]);r={pct:(cashAcc-1)*100,cash:cashAcc,tx:A.t0+(j+1)*H1};break}
+    hi=Math.max(hi,A.h[j]);if(tr&&hi>=f.c+2*f.atr&&(j-i0)%4===3)stop=Math.max(stop,hi-1.4*f.atr)}
+  memo.set(key,r);return r}
 const clip=x=>Math.max(-1.5,Math.min(1.5,x));
 const OLD={core:0,slots:4,slot:.25,trail:true,tpAtr:2.6,holdH:60,pick:m=>m.a.map(f=>({f,k:f.alpha,rk:f.alpha}))};
 const V2={core:.5,slots:4,slot:.125,trail:false,tpAtr:2.6,holdH:60,pick:m=>m.a.filter(f=>f.s!=='BTC'&&f.s!=='ETH').map(f=>({f,k:f.alpha+.003*clip(m.z),rk:f.alpha+.003*clip(m.z)}))};
-const NEW={core:.5,capFast:true,v3:true,lossCool:true,slots:4,slot:.165,trail:false,tpAtr:2.75,holdH:72,pick:m=>m.a.filter(f=>f.s!=='BTC'&&f.s!=='ETH').map(f=>({f,k:f.alpha+.003*clip(m.z),rk:f.rankScore+.05*clip(m.z)}))};
+const NEW={core:.5,capFast:true,v3:true,lossCool:true,slots:4,slot:.165,trail:false,partial:.5,tpAtr:2.0,tp2Atr:3.1,beAtr:.3,holdH:72,pick:m=>m.a.filter(f=>f.s!=='BTC'&&f.s!=='ETH').map(f=>({f,k:f.alpha+.003*clip(m.z),rk:f.rankScore+.05*clip(m.z)}))};
 // ===== محفظة واحدة تتشارك رأس المال =====
 function run(M,o,from,to){const a=Date.parse(from),b=Date.parse(to),COST=.0015;let cash=1,pk=1,dd=0,last=1,used=0,nb=0;const pos={},cool={},q={BTC:0,ETH:0},in0={},yr={},fast=[],core=[],rs=[];
   M.forEach((m,k)=>{if(!m||m.t<a||m.t>=b)return;const now=m.t+H4,px=s=>X[s].C[Math.min(at(X[s],m.t),X[s].N-1)],Y=yr[new Date(m.t).getUTCFullYear()]??={s:last,n:0,w:0,sum:0};
@@ -66,4 +73,4 @@ if(require.main===module)(async()=>{const z=await premium(),M=market(z),f=(x,d=1
   console.log('\nالسنة | صفقات v3 | ربح% | قبل v1 | السابق v2 | الحالي v3');
   for(const y in B)console.log(y,'|',B[y].n,'|',(B[y].w/B[y].n*100).toFixed(1),'|',f((A[y].e/A[y].s-1)*100),'|',f((P2[y].e/P2[y].s-1)*100),'|',f((B[y].e/B[y].s-1)*100));
   const R22=run(M,NEW,'2022-01-01','2027-01-01'),O22=run(M,OLD,'2022-01-01','2027-01-01'),R19=run(M,NEW,'2019-03-15','2027-01-01');
-  console.log('\nREC_HIST JSON:',JSON.stringify({upd:'2026-12-25',n:R22.n,win:+R22.win.toFixed(1),avg:+R22.avg.toFixed(2),pf:+R22.pf.toFixed(2),cagr:Math.round(R22.cagr),cagr8y:Math.round(R19.cagr),cagrOld:Math.round(O22.cagr),dd:Math.round(R22.dd),ddOld:Math.round(O22.dd),core:{n:R22.core.length,win:Math.round(R22.core.filter(x=>x>0).length/R22.core.length*100),avg:+(R22.core.reduce((x,y)=>x+y,0)/R22.core.length).toFixed(1)},rows:Object.keys(B).map(y=>[y==='2019'?'2019*':y,B[y].n,+(B[y].w/B[y].n*100).toFixed(1),+((A[y].e/A[y].s-1)*100).toFixed(1),+((B[y].e/B[y].s-1)*100).toFixed(1)])}))})();
+  console.log('\nREC_HIST JSON:',JSON.stringify({upd:'2026-12-26',n:R22.n,win:+R22.win.toFixed(1),avg:+R22.avg.toFixed(2),pf:+R22.pf.toFixed(2),cagr:Math.round(R22.cagr),cagr8y:Math.round(R19.cagr),cagrOld:Math.round(O22.cagr),dd:Math.round(R22.dd),ddOld:Math.round(O22.dd),core:{n:R22.core.length,win:Math.round(R22.core.filter(x=>x>0).length/R22.core.length*100),avg:+(R22.core.reduce((x,y)=>x+y,0)/R22.core.length).toFixed(1)},rows:Object.keys(B).map(y=>[y==='2019'?'2019*':y,B[y].n,+(B[y].w/B[y].n*100).toFixed(1),+((A[y].e/A[y].s-1)*100).toFixed(1),+((B[y].e/B[y].s-1)*100).toFixed(1)])}))})();
