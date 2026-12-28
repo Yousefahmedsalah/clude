@@ -6,6 +6,7 @@ const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..');
 const STATE = path.join(ROOT, 'data', 'agents.json');
 const CORE_FILE = path.join(ROOT, 'data', 'core.json');
+const INTEL_FILE = path.join(ROOT, 'data', 'intel.json');
 const COINS = [
   'BTC','ETH','SOL','XRP','NEAR','ADA','LINK','DOT','LTC','XLM','ATOM','BCH','UNI','AVAX',
   'ALGO','HBAR','GRT','SUI','APT','ARB','OP','RENDER','FET','ICP','FIL','VET','STX','SEI'
@@ -17,6 +18,16 @@ function loadCoreFile() {
     if (fs.existsSync(CORE_FILE)) {
       const j = JSON.parse(fs.readFileSync(CORE_FILE, 'utf8'));
       if (j && j.ts && Date.now() - j.ts < 72 * 36e5) return j;
+    }
+  } catch (e) { }
+  return null;
+}
+
+function loadIntelFile() {
+  try {
+    if (fs.existsSync(INTEL_FILE)) {
+      const j = JSON.parse(fs.readFileSync(INTEL_FILE, 'utf8'));
+      if (j && j.ts && Date.now() - j.ts <= 8 * 36e5 && j.coins) return j;
     }
   } catch (e) { }
   return null;
@@ -296,7 +307,7 @@ function stepExit(acct, s, p, K, t, holdH) {
 const TEAM = { start: START, coreShare: 0.5, maxPos: 4, slot: 0.165, stopATR: 2.8, tp1ATR: 2.0, tp2ATR: 3.1, holdH: 72, cooldownH: 8, lossCoolH: 24 };
 function newTeam(t0) { return { cash: TEAM.start, start: TEAM.start, pos: {}, trades: [], eq: [], t0, cool: {}, coolLoss: {} }; }
 
-function step(st, P, t, coreFile) {
+function step(st, P, t, coreFile, intelFile) {
   const I = {};
   for (const s in P) { const i = P[s].idx.get(t); if (i != null && i > 120) I[s] = i; }
   const syms = Object.keys(I); if (syms.length < 8) return false;
@@ -304,6 +315,12 @@ function step(st, P, t, coreFile) {
   const is4hClose = Math.floor(t / 36e5) % 4 === 3;
   const isDailyClose = (t + 36e5) % 864e5 === 0;
   const snap = is4hClose ? snapshot4h(P, t - 3 * 36e5, coreFile) : null;
+  const intelFresh = intelFile && Math.abs(t - intelFile.ts) <= 8 * 36e5;
+  const isTrap = s => {
+    if (!intelFresh) return false;
+    const ic = intelFile.coins && intelFile.coins[s];
+    return !!(ic && ic.deriv && ic.deriv.s != null && ic.deriv.s <= -35);
+  };
 
   for (const k in AGENTS) {
     if (!st.agents[k]) st.agents[k] = { cash: START, pos: {}, trades: [], eq: [], cool: {}, coolLoss: {} };
@@ -323,9 +340,10 @@ function step(st, P, t, coreFile) {
         if (!(s in I) || A.pos[s] || Object.keys(A.pos).length >= mPos) continue;
         if (A.cool[s] && t - A.cool[s] < 8 * 36e5) continue;
         if (A.coolLoss[s] && t - A.coolLoss[s] < 24 * 36e5) continue;
+        if (isTrap(s)) continue;
         const q = snap.Q[s], sig = q ? def.entry(q) : null;
         if (!sig) continue;
-        const amt = Math.min(A.cash, eqNow / mPos); if (amt < 20) continue;
+        const amt = Math.min(A.cash, eqNow / mPos); if (amt < 15) continue;
         const e = px(s) * (1 + SLIP), qty = amt * (1 - FEE) / e, a = q.atr4;
         if ((a * sig.stopATR) / e < 0.006) continue;
         A.cash -= amt;
@@ -372,7 +390,7 @@ function step(st, P, t, coreFile) {
           delete T.pos[s];
         } else if (cs.on && !T.pos[s]) {
           const amt = Math.min(T.cash, eqCore * (TEAM.coreShare / 2));
-          if (amt >= 20) {
+          if (amt >= 15) {
             const e = px(s) * (1 + SLIP), qty = amt * (1 - FEE) / e;
             T.cash -= amt;
             T.pos[s] = { q: qty, e, cost: amt, cost0: amt, t0: t, hi: e, atr: 0, stop: +(cs.ma * 0.99).toFixed(4), tp: 0, core: true, by: ['trend'] };
@@ -390,6 +408,7 @@ function step(st, P, t, coreFile) {
         if (!(s in I) || T.pos[s]) continue;
         if (T.cool[s] && t - T.cool[s] < TEAM.cooldownH * 36e5) continue;
         if (T.coolLoss[s] && t - T.coolLoss[s] < TEAM.lossCoolH * 36e5) continue;
+        if (isTrap(s)) continue;
         const q = snap.Q[s];
         if (!q || !q.baseQual || q.alpha < ALPHA_MIN) continue;
         const full = Object.keys(AGENTS).filter(k => AGENTS[k].entry(q));
@@ -403,10 +422,10 @@ function step(st, P, t, coreFile) {
       for (const { s, q, by } of qual) {
         if (fastOpen >= TEAM.maxPos) break;
         const fastLeft = Math.max(0, fastCap - fastUsed);
-        if (fastLeft < 20) break;
+        if (fastLeft < 15) break;
         const e = px(s) * (1 + SLIP), stop = e - q.atr4 * TEAM.stopATR, tp1 = e + q.atr4 * TEAM.tp1ATR, tp = e + q.atr4 * TEAM.tp2ATR;
         if ((e - stop) / e < 0.006) continue;
-        const amt = Math.min(T.cash, fastLeft, eq * TEAM.slot); if (amt < 20) continue;
+        const amt = Math.min(T.cash, fastLeft, eq * TEAM.slot); if (amt < 15) continue;
         const qty = amt * (1 - FEE) / e;
         T.cash -= amt;
         fastOpen++;
@@ -464,6 +483,7 @@ async function fetchK(sym) {
         local = process.argv.includes('--local');
   const histDir = process.env.HIST_DIR || path.join(ROOT, 'data');
   const coreFile = (!replay && !init) ? loadCoreFile() : null;
+  const intelFile = (!replay && !init) ? loadIntelFile() : null;
   let H = {};
   if (replay || init || local) {
     for (const s of COINS) {
@@ -500,7 +520,7 @@ async function fetchK(sym) {
     }
     const times = ref.K.map(x => x[0]).filter(t => t > st.t);
     const from = (replay || init || st.t === 0) ? Math.max(500, times.length - lookback) : 0;
-    for (let j = from; j < times.length; j++) if (step(st, P, times[j], coreFile)) n++;
+    for (let j = from; j < times.length; j++) if (step(st, P, times[j], coreFile, intelFile)) n++;
   }
   for (const k in st.agents) { const A = st.agents[k]; A.trades = A.trades.slice(-300); A.eq = A.eq.slice(-1500); }
   st.bench.eq = st.bench.eq.slice(-1500);
