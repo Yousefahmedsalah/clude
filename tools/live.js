@@ -1,5 +1,5 @@
 // تنفيذ توصيات الشراء في الموقع بمال حقيقي على Binance (سبوت فقط، بدون رافعة).
-// الإشارة: state/recs.json (يكتبه tools/watch.js من محرك التوصيات نفسه). الخروج: أمر OCO حقيقي (هدف 1 + وقف خسارة) + وقف زمني 60 ساعة.
+// الإشارة: state/recs.json (يكتبه tools/watch.js من محرك التوصيات نفسه). الخروج: أمر OCO حقيقي (هدف 1 + وقف خسارة) + وقف زمني حسب قوة الإشارة (72 ساعة للعادية و96 للقوية).
 // الافتراضي: وضع تجريبي (إشعارات فقط، بدون أي أمر). التفعيل: LIVE_ENABLED=1 + أسرار BINANCE_KEY / BINANCE_SECRET (صلاحية تداول فقط، بدون سحب).
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
@@ -48,11 +48,12 @@ const free = async s => { const b = (await api('GET', '/api/v3/account')).balanc
           L.realized += got - lp.cost; L.cool[s] = now; delete L.pos[s]; msgs.push(`${s}: نُفّذ ${kind || 'الخروج'}`); continue;
         }
       }
-      if (now - lp.t > HOLD_H * 36e5) { // وقف زمني
+      const holdH = lp.h || HOLD_H;
+      if (now - lp.t > holdH * 36e5) { // وقف زمني
         if (lp.listId) await api('DELETE', '/api/v3/orderList', { symbol: s + 'USDT', orderListId: lp.listId });
         const f = await filters(s), q = floorTo(Math.min(await free(s), lp.qty), f.step);
         if (+q >= f.minQty) { const o = await api('POST', '/api/v3/order', { symbol: s + 'USDT', side: 'SELL', type: 'MARKET', quantity: q }); L.realized += +o.cummulativeQuoteQty * 0.999 - lp.cost; }
-        L.cool[s] = now; delete L.pos[s]; msgs.push(`${s}: وقف زمني (${HOLD_H} ساعة) وتم البيع`);
+        L.cool[s] = now; delete L.pos[s]; msgs.push(`${s}: وقف زمني (${holdH} ساعة) وتم البيع`);
       }
     } catch (e) { log('monitor error', s, e.message); }
   }
@@ -66,7 +67,7 @@ const free = async s => { const b = (await api('GET', '/api/v3/account')).balanc
     if (L.halted || L.pos[s] || Object.keys(L.pos).length >= MAXOPEN) continue;
     if (Object.values(L.pos).reduce((a, x) => a + x.cost, 0) + ORDER > BUDGET) continue;
     if (L.cool[s] && now - L.cool[s] < COOL_H * 36e5) continue;
-    if (b.conv < MINCONV || b.conf === 'منخفضة') continue;
+    if (b.conv < MINCONV) continue;
     try {
       const cur = await lastPx(s); if (cur > b.c * 1.01 || cur <= b.stop) { log('price moved', s); continue; }
       const stopPct = ((1 - b.stop / cur) * 100).toFixed(1), tpPct = ((b.t1 / cur - 1) * 100).toFixed(1);
@@ -75,7 +76,7 @@ const free = async s => { const b = (await api('GET', '/api/v3/account')).balanc
       if (await free('USDT') < ORDER) { log('insufficient USDT'); continue; }
       const o = await api('POST', '/api/v3/order', { symbol: s + 'USDT', side: 'BUY', type: 'MARKET', quoteOrderQty: ORDER.toFixed(2) });
       let qty = +o.executedQty; for (const fl of o.fills || []) if (fl.commissionAsset === s) qty -= +fl.commission;
-      const lp = { qty, cost: +o.cummulativeQuoteQty, t: now, stop: b.stop, tp: b.t1 }; L.pos[s] = lp;
+      const lp = { qty, cost: +o.cummulativeQuoteQty, t: now, stop: b.stop, tp: b.t1, h: b.h }; L.pos[s] = lp;
       try {
         const oc = await api('POST', '/api/v3/orderList/oco', { symbol: s + 'USDT', side: 'SELL', quantity: floorTo(qty, f.step), aboveType: 'LIMIT_MAKER', abovePrice: floorTo(b.t1, f.tick), belowType: 'STOP_LOSS_LIMIT', belowStopPrice: floorTo(b.stop, f.tick), belowPrice: floorTo(b.stop * 0.995, f.tick), belowTimeInForce: 'GTC' });
         lp.listId = oc.orderListId; msgs.push(`🟢 اشتُري ${s} (قوة ${b.conv}) ومعه هدف +${tpPct}% ووقف −${stopPct}%`);

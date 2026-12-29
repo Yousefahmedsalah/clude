@@ -12,6 +12,10 @@ const COINS = [
   'ALGO','HBAR','GRT','SUI','APT','ARB','OP','RENDER','FET','ICP','FIL','VET','STX','SEI'
 ];
 const START = 500, FEE = 0.001, SLIP = 0.0005, MAXPOS = 4, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
+// قوة الإشارة (v4): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد الحجم والهدف والمدة لكل الوكلاء والفريق.
+// نفس الأرقام في index.html وtools/bybit-bot.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
+const BTC30_MIN = 0.10, PREM_MIN = 0.75;
+const STOP_ATR = 2.8, WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
 
 function loadCoreFile() {
   try {
@@ -164,10 +168,13 @@ function snapshot4h(P, b4, coreFile) {
     const age = (b4 + 144e5) - (coreFile.prem.day + 864e5);
     if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreFile.prem.z));
   }
+  const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
+  const b180 = ib != null && ib >= 180 ? Ab.c[ib] / Ab.c[ib - 180] - 1 : null; // صعود BTC خلال 30 يوماً
   const m = {
     n, r6: r6 / n, r12: r12 / n, r18: r18 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
-    b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz
+    b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180,
+    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0)
   };
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
   const volRankMap = {};
@@ -194,9 +201,13 @@ function snapshot4h(P, b4, coreFile) {
     if (vrLeader) alpha += 0.009;
     alpha += 0.003 * pz;
     const rankScore = (tbr6 - 0.5) * 2 + (m.bullBreadth - 0.5) * 0.5 - 0.3 * rv - 0.2 * resid24 + 0.05 * pz;
-    const baseQual = !idioDump && !wild && !crashBlock && bullBar && clvOk && tbrOk && A.rsi14[i] < 76;
+    const qual = !idioDump && !wild && !crashBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
+    // ترتيب الفريق عند تعدد الفرص: الأبعد عن قمة 30 يوماً مع شراء فوري أعلى خلال 48 ساعة
+    const tbr12 = A.hasTB && isFinite(A.tbr12[i]) ? A.tbr12[i] : 0.5;
+    let hi30 = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi30 = Math.max(hi30, A.B[j].h);
+    const pri = -(c4 / hi30 - 1) + 4 * (tbr12 - 0.5);
     Q[s] = {
-      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, baseQual,
+      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, qual, baseQual, pri,
       r6: cr6, r12: cr12, r18: cr18, idioDump, relVol, resid24, resid72, flowAccel,
       hasTB: A.hasTB, rsi: A.rsi14[i], e50: A.e50[i], alpha, rankScore, flushSetup, vrLeader, m
     };
@@ -212,34 +223,29 @@ function snapshot4h(P, b4, coreFile) {
 const AGENTS = {
   trend: {
     name: 'ثبات الاتجاه الكمي (VR)',
-    desc: 'يدخل في طور استمرارية الاتجاه (VR > 1.06) مع إغلاق CLV ≥ 55% وتدفق شراء 24س؛ يجني 50% عند +2.0×ATR ويقفل الوقف عند +0.3×ATR والباقي عند +3.2×ATR',
-    entry: q => (q.baseQual && q.bos && q.c4 > q.e50 && q.m.vr > 1.06 && q.m.b50 >= 0.45 && q.resid24 > 0.008 && q.rsi >= 48 && q.rsi <= 70 && q.alpha >= 0.008)
-      ? { stopATR: 2.8, tp1ATR: 2.0, tp2ATR: 3.2, maxHold: 72 } : null
+    desc: 'يدخل في طور استمرارية الاتجاه (VR > 1.06) مع إغلاق قوي للشمعة وشراء فوري مسيطر. الحجم والهدف حسب قوة السوق',
+    entry: q => q.baseQual && q.bos && q.c4 > q.e50 && q.m.vr > 1.06 && q.m.b50 >= 0.45 && q.resid24 > 0.008 && q.rsi >= 48 && q.rsi <= 70 && q.alpha >= 0.008
   },
   meanrev: {
     name: 'ارتداد استنزاف السيولة',
-    desc: 'يقتنص انعكاس شمعة 4س الحاسمة بعد موجات تصفية السوق؛ يجني 50% عند +2.0×ATR ويقفل الوقف عند +0.3×ATR والباقي عند +3.1×ATR',
-    entry: q => (q.baseQual && q.bos && (q.flushSetup || (q.m.r12 < -0.020 && (q.r12 < -0.07 || q.r18 < -0.09) && q.m.vt >= 1.08)) && q.alpha >= 0.0085)
-      ? { stopATR: 2.8, tp1ATR: 2.0, tp2ATR: 3.1, maxHold: 72 } : null
+    desc: 'يشتري انعكاس شمعة 4س بعد موجات تصفية السوق. الحجم والهدف حسب قوة السوق',
+    entry: q => q.baseQual && q.bos && (q.flushSetup || (q.m.r12 < -0.020 && (q.r12 < -0.07 || q.r18 < -0.09) && q.m.vt >= 1.08)) && q.alpha >= 0.0085
   },
   breakout: {
     name: 'اختراق التذبذب والتدفق (GK)',
-    desc: 'يشتري إغلاق 4س القوي خارج الثلث الأعنف تذبذباً بدعم شراء فوري 24س؛ يجني 50% عند +2.0×ATR ويقفل الوقف عند +0.3×ATR والباقي عند +3.1×ATR',
-    entry: q => (q.baseQual && q.m.vt >= 1.04 && q.relVol > 0.05 && (!q.hasTB || q.tbr6 >= 0.498) && q.rsi < 73 && q.alpha >= 0.008)
-      ? { stopATR: 2.8, tp1ATR: 2.0, tp2ATR: 3.1, maxHold: 72 } : null
+    desc: 'يشتري إغلاق 4س القوي مع حجم أعلى من المعتاد وشراء فوري مسيطر. الحجم والهدف حسب قوة السوق',
+    entry: q => q.baseQual && q.m.vt >= 1.04 && q.relVol > 0.05 && (!q.hasTB || q.tbr6 >= 0.498) && q.rsi < 73 && q.alpha >= 0.008
   },
   momentum: {
     name: 'قائد التدفق والألفا',
-    desc: 'يختار أعلى العملات أولوية في التدفق الشرائي واتساع السوق؛ يجني 50% عند +2.0×ATR ويقفل الوقف عند +0.3×ATR والباقي عند +3.1×ATR',
-    entry: q => (q.baseQual && q.bos && q.rankScore >= 0.015 && q.rsi < 72 && q.alpha >= 0.008)
-      ? { stopATR: 2.8, tp1ATR: 2.0, tp2ATR: 3.1, maxHold: 72 } : null
+    desc: 'يختار أعلى العملات في التدفق الشرائي مع اتساع السوق. الحجم والهدف حسب قوة السوق',
+    entry: q => q.baseQual && q.bos && q.rankScore >= 0.015 && q.rsi < 72 && q.alpha >= 0.008
   },
   bold: {
     name: 'التركيز الجريء (Top Alpha)',
-    desc: 'يركّز كامل رأس المال على أقوى 3 صفقات بتدفق شرائي حاسم؛ يجني 50% عند +2.0×ATR ويقفل الوقف عند +0.3×ATR والباقي عند +3.2×ATR',
+    desc: 'يركّز على أقوى 3 صفقات فقط بتدفق شرائي حاسم. الحجم والهدف حسب قوة السوق',
     maxPos: 3,
-    entry: q => (q.baseQual && q.alpha >= 0.0085 && q.rankScore >= 0.01 && q.rsi < 74)
-      ? { stopATR: 2.8, tp1ATR: 2.0, tp2ATR: 3.2, maxHold: 72 } : null
+    entry: q => q.baseQual && q.alpha >= 0.0085 && q.rankScore >= 0.01 && q.rsi < 74
   }
 };
 
@@ -257,9 +263,18 @@ function newState() {
   return { start: START, t: 0, agents: a, bench: { eq: [] }, v: 3 };
 }
 
-// إدارة الخروج v3.1 المحققة على 2019–2026: جني 50% عند +2.0×ATR + قفل الوقف فوق الدخول عند +0.3×ATR + 50% عند +3.1×ATR أو 72س
-function stepExit(acct, s, p, K, t, holdH) {
-  const c0 = p.cost0 || p.cost;
+// خطة الصفقة حسب قوة السوق. القوية (1 أو 2): هدف واحد +3.5×ATR حتى 96 ساعة. العادية (0): نصف عند +2×ATR ثم وقف +0.3×ATR والباقي عند +3.1×ATR حتى 72 ساعة
+const planOf = st => st > 0 ? STRONG : WEAK;
+function openPos(e, amt, a, st, t) {
+  const X = planOf(st);
+  return {
+    q: amt * (1 - FEE) / e, e, cost: amt, cost0: amt, got: 0, hit1: false, t0: t, hi: e, atr: a, st, stop: e - a * STOP_ATR,
+    tp1: X.tp1ATR ? e + a * X.tp1ATR : 0, tp: e + a * (X.tp1ATR ? X.tp2ATR : X.tpATR), holdH: X.holdH
+  };
+}
+// الخروج كل ساعة. كل مركز يحمل أهدافه ومدته معه، فلا تتغير صفقة مفتوحة إذا تغيرت القواعد
+function stepExit(acct, s, p, K, t) {
+  const c0 = p.cost0 || p.cost, holdH = p.holdH || p.maxHold || 72, timeWhy = 'وقف زمني ' + holdH + 'س';
   const finish = (xPx, why) => {
     const leg = p.q * xPx * (1 - SLIP) * (1 - FEE);
     acct.cash += leg;
@@ -267,7 +282,7 @@ function stepExit(acct, s, p, K, t, holdH) {
     const pct = +((tot / c0 - 1) * 100).toFixed(2);
     acct.trades.push({
       s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +xPx.toFixed(6),
-      pnl: +(tot - c0).toFixed(2), pct, why, by: p.by, stop: p.stop, tp: p.tp
+      pnl: +(tot - c0).toFixed(2), pct, why, by: p.by, st: p.st, stop: p.stop, tp: p.tp
     });
     acct.cool[s] = t;
     if (pct < -1.5) acct.coolLoss[s] = t;
@@ -285,13 +300,13 @@ function stepExit(acct, s, p, K, t, holdH) {
     p.q -= q1;
     p.cost *= 0.5;
     p.hit1 = true;
-    p.stop = Math.max(p.stop, p.e + 0.3 * p.atr);
+    p.stop = Math.max(p.stop, p.e + WEAK.beATR * p.atr);
     if (p.tp && K[2] >= p.tp) {
       finish(Math.max(p.tp, K[1]), 'الهدفان 1+2');
       return;
     }
     if ((t - p.t0) / 36e5 >= holdH) {
-      finish(K[4], 'هدف 1 + وقف زمني 72س');
+      finish(K[4], 'هدف 1 + ' + timeWhy);
     }
     return;
   }
@@ -300,11 +315,12 @@ function stepExit(acct, s, p, K, t, holdH) {
     return;
   }
   if ((t - p.t0) / 36e5 >= holdH) {
-    finish(K[4], p.hit1 ? 'هدف 1 + وقف زمني 72س' : 'وقف زمني 72س');
+    finish(K[4], p.hit1 ? 'هدف 1 + ' + timeWhy : timeWhy);
   }
 }
 
-const TEAM = { start: START, coreShare: 0.5, maxPos: 4, slot: 0.165, stopATR: 2.8, tp1ATR: 2.0, tp2ATR: 3.1, holdH: 72, cooldownH: 8, lossCoolH: 24 };
+// slot للإشارة القوية (والعادية ثلثها). القوية تستخدم أيضاً كاش الجزء الأساسي الفاضي حتى strongCap من الحساب، والعادية حتى 1-coreShare
+const TEAM = { start: START, coreShare: 0.5, maxPos: 5, slot: 0.25, strongCap: 0.75, cooldownH: 8, lossCoolH: 24 };
 function newTeam(t0) { return { cash: TEAM.start, start: TEAM.start, pos: {}, trades: [], eq: [], t0, cool: {}, coolLoss: {} }; }
 
 function step(st, P, t, coreFile, intelFile) {
@@ -331,7 +347,7 @@ function step(st, P, t, coreFile, intelFile) {
     for (const s of Object.keys(A.pos)) {
       if (!(s in I)) continue;
       const p = A.pos[s], K = P[s].K[I[s]];
-      stepExit(A, s, p, K, t, p.maxHold || 72);
+      stepExit(A, s, p, K, t);
     }
     // 2) الدخول عند إغلاق شمعة 4 ساعات فقط
     if (snap) {
@@ -341,17 +357,13 @@ function step(st, P, t, coreFile, intelFile) {
         if (A.cool[s] && t - A.cool[s] < 8 * 36e5) continue;
         if (A.coolLoss[s] && t - A.coolLoss[s] < 24 * 36e5) continue;
         if (isTrap(s)) continue;
-        const q = snap.Q[s], sig = q ? def.entry(q) : null;
-        if (!sig) continue;
-        const amt = Math.min(A.cash, eqNow / mPos); if (amt < 15) continue;
-        const e = px(s) * (1 + SLIP), qty = amt * (1 - FEE) / e, a = q.atr4;
-        if ((a * sig.stopATR) / e < 0.006) continue;
+        const q = snap.Q[s];
+        if (!q || !def.entry(q)) continue;
+        const amt = Math.min(A.cash, eqNow / mPos * planOf(snap.m.st).size); if (amt < 15) continue;
+        const e = px(s) * (1 + SLIP), a = q.atr4;
+        if ((a * STOP_ATR) / e < 0.006) continue;
         A.cash -= amt;
-        A.pos[s] = {
-          q: qty, e, cost: amt, cost0: amt, got: 0, hit1: false, t0: t, hi: e, atr: a,
-          stopATR: sig.stopATR, stop: e - a * sig.stopATR,
-          tp1: e + a * (sig.tp1ATR || 2.0), tp: e + a * (sig.tp2ATR || 3.1), maxHold: sig.maxHold || 72
-        };
+        A.pos[s] = openPos(e, amt, a, snap.m.st, t);
       }
     }
     let eq = A.cash; for (const s in A.pos) eq += A.pos[s].q * (s in I ? px(s) : A.pos[s].e);
@@ -364,7 +376,7 @@ function step(st, P, t, coreFile, intelFile) {
   let r = 0; for (const s of syms) r += px(s) / B.base[s];
   if (is4hClose) B.eq.push([t, +(START * r / syms.length).toFixed(2)]);
 
-  // حساب الفريق الكمي v3.1 (TEAM): 50% جزء أساسي BTC/ETH + 50% صفقات سريعة بجني مزدوج وقفل ربح
+  // حساب الفريق (TEAM) = خطة صفحة التوصيات: 50% جزء أساسي BTC/ETH + صفقات سريعة حجمها وهدفها ومدتها حسب قوة السوق
   const T = st.team;
   if (T && t > T.t0) {
     if (!T.cool) T.cool = {};
@@ -372,7 +384,7 @@ function step(st, P, t, coreFile, intelFile) {
     // 1) فحص خروج الصفقات السريعة (لا يمس مراكز p.core الأساسية)
     for (const s of Object.keys(T.pos)) {
       if (!(s in I) || T.pos[s].core) continue;
-      stepExit(T, s, T.pos[s], P[s].K[I[s]], t, TEAM.holdH);
+      stepExit(T, s, T.pos[s], P[s].K[I[s]], t);
     }
     // 2) إدارة الجزء الأساسي BTC وETH عند الإغلاق اليومي 00:00 UTC أو توفر core.json
     if (isDailyClose || coreFile) {
@@ -383,10 +395,10 @@ function step(st, P, t, coreFile, intelFile) {
         const cs = coreStatus(P, coreFile, s, t);
         if (!cs) continue;
         if (!cs.on && T.pos[s] && T.pos[s].core) {
-          const p = T.pos[s], cur = px(s), net = p.q * cur * (1 - SLIP) * (1 - FEE);
-          const pct = +((net / p.cost - 1) * 100).toFixed(2);
+          const p = T.pos[s], cur = px(s), net = p.q * cur * (1 - SLIP) * (1 - FEE), pnl = net - p.cost + (p.real || 0);
+          const pct = +(pnl / (p.cost0 || p.cost) * 100).toFixed(2);
           T.cash += net;
-          T.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +cur.toFixed(6), pnl: +(net - p.cost).toFixed(2), pct, why: 'خروج أساسي (تحت متوسط 50ي)', by: ['trend'], stop: p.stop, tp: 0 });
+          T.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +cur.toFixed(6), pnl: +pnl.toFixed(2), pct, why: 'خروج أساسي (تحت متوسط 50ي)', by: ['trend'], stop: p.stop, tp: 0 });
           delete T.pos[s];
         } else if (cs.on && !T.pos[s]) {
           const amt = Math.min(T.cash, eqCore * (TEAM.coreShare / 2));
@@ -395,42 +407,51 @@ function step(st, P, t, coreFile, intelFile) {
             T.cash -= amt;
             T.pos[s] = { q: qty, e, cost: amt, cost0: amt, t0: t, hi: e, atr: 0, stop: +(cs.ma * 0.99).toFixed(4), tp: 0, core: true, by: ['trend'] };
           }
-        } else if (T.pos[s] && T.pos[s].core && cs.ma) {
-          T.pos[s].stop = +(cs.ma * 0.99).toFixed(4);
+        } else if (T.pos[s] && T.pos[s].core) {
+          const p = T.pos[s], cur = px(s), tgt = TEAM.coreShare / 2, gap = tgt - p.q * cur / eqCore;
+          if (cs.ma) p.stop = +(cs.ma * 0.99).toFixed(4);
+          // ضبط النصيب مرة يومياً إذا ابتعد 5 نقاط أو أكثر (مثلاً لأن صفقة قوية كانت تستخدم كاشه)
+          if (isDailyClose && gap >= tgt / 5) {
+            const amt = Math.min(T.cash, gap * eqCore);
+            if (amt >= Math.max(10, eqCore * 0.02)) {
+              const e = cur * (1 + SLIP), dq = amt * (1 - FEE) / e;
+              T.cash -= amt; p.e = (p.e * p.q + e * dq) / (p.q + dq); p.q += dq; p.cost += amt; p.cost0 = (p.cost0 || 0) + amt;
+            }
+          } else if (isDailyClose && gap <= -tgt / 5) {
+            const k = -gap * eqCore / (p.q * cur), net = p.q * k * cur * (1 - SLIP) * (1 - FEE);
+            T.cash += net; p.real = (p.real || 0) + net - p.cost * k; p.q *= 1 - k; p.cost *= 1 - k;
+          }
         }
       }
     }
     // 3) دخول الصفقات السريعة عند إغلاق 4 ساعات
     if (snap) {
       const qual = [];
-      for (const s of snap.order) {
+      for (const s of snap.order.slice().sort((a, b) => snap.Q[b].pri - snap.Q[a].pri)) {
         if (s === 'BTC' || s === 'ETH') continue;
         if (!(s in I) || T.pos[s]) continue;
         if (T.cool[s] && t - T.cool[s] < TEAM.cooldownH * 36e5) continue;
         if (T.coolLoss[s] && t - T.coolLoss[s] < TEAM.lossCoolH * 36e5) continue;
         if (isTrap(s)) continue;
         const q = snap.Q[s];
-        if (!q || !q.baseQual || q.alpha < ALPHA_MIN) continue;
+        if (!q || !q.qual || q.alpha < ALPHA_MIN) continue;
         const full = Object.keys(AGENTS).filter(k => AGENTS[k].entry(q));
-        const by = full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q)));
-        qual.push({ s, q, by: by.length ? by : ['breakout', 'momentum'] });
+        qual.push({ s, q, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
       }
       let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
       let fastOpen = 0, fastUsed = 0;
       for (const s in T.pos) if (!T.pos[s].core) { fastOpen++; fastUsed += T.pos[s].cost; }
-      const fastCap = eq * (1 - TEAM.coreShare);
+      const st = snap.m.st, slot = eq * TEAM.slot * planOf(st).size, fastCap = eq * (st > 0 ? TEAM.strongCap : 1 - TEAM.coreShare);
       for (const { s, q, by } of qual) {
         if (fastOpen >= TEAM.maxPos) break;
-        const fastLeft = Math.max(0, fastCap - fastUsed);
-        if (fastLeft < 15) break;
-        const e = px(s) * (1 + SLIP), stop = e - q.atr4 * TEAM.stopATR, tp1 = e + q.atr4 * TEAM.tp1ATR, tp = e + q.atr4 * TEAM.tp2ATR;
-        if ((e - stop) / e < 0.006) continue;
-        const amt = Math.min(T.cash, fastLeft, eq * TEAM.slot); if (amt < 15) continue;
-        const qty = amt * (1 - FEE) / e;
+        const e = px(s) * (1 + SLIP);
+        if (q.atr4 * STOP_ATR / e < 0.006) continue;
+        const amt = Math.min(T.cash, Math.max(0, fastCap - fastUsed), slot);
+        if (amt < Math.max(15, slot * 0.5)) break; // لا كاش كافٍ لصفقة كاملة
         T.cash -= amt;
         fastOpen++;
         fastUsed += amt;
-        T.pos[s] = { q: qty, e, cost: amt, cost0: amt, got: 0, hit1: false, t0: t, hi: e, atr: q.atr4, stop, tp1, tp, by };
+        T.pos[s] = { ...openPos(e, amt, q.atr4, st, t), by };
       }
     }
     let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
@@ -476,7 +497,8 @@ async function fetchK(sym) {
   return null;
 }
 
-(async () => {
+if (require.main !== module) module.exports = { prep, snapshot4h, step, newState, newTeam, summary, AGENTS, TEAM, WEAK, STRONG };
+else (async () => {
   const replay = process.argv.includes('--replay'),
         init = process.argv.includes('--init'),
         reset = process.argv.includes('--reset'),
@@ -527,6 +549,7 @@ async function fetchK(sym) {
   st.team.trades = st.team.trades.slice(-300);
   st.team.eq = st.team.eq.slice(-1500);
   st.upd = Date.now();
+  if (!st.v4) st.v4 = st.t; // بداية العمل بقواعد القوة
   st.summary = summary(st);
   st.agentInfo = Object.fromEntries(Object.entries(AGENTS).map(([k, v]) => [k, { name: v.name, desc: v.desc }]));
   console.log(`processed ${n} candles`);

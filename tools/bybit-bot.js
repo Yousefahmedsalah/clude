@@ -1,17 +1,18 @@
-// بوت التداول التلقائي الفوري v3.1 (Bybit v5 Spot فقط — بدون رافعة وبدون صلاحية سحب)
+// بوت التداول التلقائي الفوري v4 (Bybit v5 Spot فقط — بدون رافعة وبدون صلاحية سحب)
 // يجمع:
 //   1) الجزء الأساسي (50% افتراضياً): BTC وETH فوق متوسط 50 يوماً اليومي (بهامش 1%)، وإلا فكاش USDT
 //   2) علاوة Coinbase المؤسسية (BTC-USD مقابل BTCUSDT)
-//   3) المحرك الكمي v3.1 للصفقات السريعة مع قفل الربح المزدوج:
-//      يجني 50% بأمر Limit عند +2.0×ATR ويرفع الوقف فوق الدخول (+0.3×ATR) ويبيع الـ 50% المتبقية عند +3.1×ATR أو بعد 72س
+//   3) صفقات سريعة حجمها وهدفها ومدتها حسب قوة السوق (BTC طالع 10%+ خلال 30 يوماً، وعلاوة Coinbase Z ≥ 0.75):
+//      قوية (شرط أو شرطان): ربع الميزانية، هدف واحد +3.5×ATR، حتى 96س. عادية: 8.25%، نصف عند +2×ATR ثم وقف +0.3×ATR والباقي عند +3.1×ATR، حتى 72س
+//   4) حماية: لا شراء بدون وقف على المنصة، ولا يبيع إلا الكمية التي اشتراها هو، ولا يتجاوز الميزانية، ولا يطبع مبالغك (سجلات Actions عامة)
 // المتغيرات البيئية:
 //   BYBIT_API_KEY, BYBIT_API_SECRET  (مفاتيح Bybit بصلاحية Spot Trade فقط بدون سحب)
 //   BYBIT_MODE=live|demo             (افتراضي: live)
 //   BYBIT_LIVE=true|false            (افتراضي: false = محاكاة آمنة DRY_RUN بدون تنفيذ حقيقي)
 //   MAX_BUDGET_USD=500               (سقف الميزانية المستخدمة بالدولار؛ 0 = كامل رصيد USDT المتاح)
 //   CORE_SHARE=0.50                  (حصة الجزء الأساسي BTC/ETH؛ 0.50 = 50% أساسي + 50% صفقات سريعة؛ 0 = 100% صفقات سريعة)
-//   MAX_POS=4                        (عدد الصفقات السريعة المفتوحة معاً)
-//   MAX_DD_PCT=15                    (Kill Switch: يوقف الشراء الجديد عند تراجع الرصيد بهذه النسبة)
+//   MAX_POS=5                        (عدد الصفقات السريعة المفتوحة معاً)
+//   MAX_DD_PCT=15                    (Kill Switch: يوقف الشراء الجديد إذا تراجعت أرباح البوت عن قمتها بهذه النسبة من الميزانية)
 
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
@@ -25,9 +26,14 @@ const BASE_URL = MODE === 'demo' ? 'https://api-demo.bybit.com' : 'https://api.b
 
 const MAX_BUDGET = Math.max(0, Number(process.env.MAX_BUDGET_USD ?? 500) || 0);
 const CORE_SHARE = Math.min(0.8, Math.max(0, Number(process.env.CORE_SHARE ?? 0.50)));
-const MAX_POS = Math.min(10, Math.max(1, Number(process.env.MAX_POS || 4) || 4));
+const MAX_POS = Math.min(10, Math.max(1, Number(process.env.MAX_POS || 5) || 5));
 const MAX_DD_PCT = Math.min(50, Math.max(3, Number(process.env.MAX_DD_PCT || 15) || 15));
-const STOP_ATR = 2.8, TP1_ATR = 2.0, TP2_ATR = 3.1, BE_ATR = 0.3, HOLD_H = 72, COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
+const COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
+// قوة الإشارة (v4). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
+const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
+const WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
+const STRONG_SLOT = Math.min(0.25, 0.5 * (1 - CORE_SHARE)); // حصة الصفقة القوية من الميزانية
+const minUsd = inst => Math.max(6, inst.minOrderAmt * 1.1);
 
 const COINS = [
   'BTC','ETH','SOL','XRP','NEAR','ADA','LINK','DOT','LTC','XLM','ATOM','BCH','UNI','AVAX',
@@ -92,7 +98,10 @@ async function bybitReq(method, endpoint, params = {}, auth = false) {
     headers['X-BAPI-SIGN'] = sign;
   }
   const res = await fetch(url, { method, headers, body: method === 'POST' ? body : undefined });
-  const j = await res.json();
+  const txt = await res.text();
+  let j;
+  try { j = JSON.parse(txt); }
+  catch (e) { throw new Error(`Bybit ${endpoint} HTTP ${res.status}: the answer is not JSON${res.status === 403 ? '. Bybit blocks the country of this server' : ''}`); }
   if (!res.ok || j.retCode !== 0) {
     throw new Error(`Bybit ${endpoint} failed (${res.status}): ${j.retCode} ${j.retMsg || JSON.stringify(j)}`);
   }
@@ -141,7 +150,7 @@ async function getWallet() {
   };
 }
 
-// ---------- المؤشرات والمحرك الكمي v3 (مطابق تماماً لـ index.html و plan.js) ----------
+// ---------- المؤشرات والمحرك الكمي (مطابق لـ tools/agents.js وindex.html وplan.js) ----------
 function smaArr(a, p) {
   const o = new Array(a.length).fill(NaN); let s = 0;
   for (let i = 0; i < a.length; i++) { s += a[i]; if (i >= p) s -= a[i - p]; if (i >= p - 1) o[i] = s / p; }
@@ -260,10 +269,13 @@ function snapshot4h(P, b4, coreData) {
     const age = (b4 + 144e5) - (coreData.prem.day + 864e5);
     if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreData.prem.z));
   }
+  const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
+  const b180 = ib != null && ib >= 180 ? Ab.c[ib] / Ab.c[ib - 180] - 1 : null; // صعود BTC خلال 30 يوماً
   const m = {
     n, r6: r6 / n, r12: r12 / n, r18: r18 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
-    b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz
+    b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180,
+    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0)
   };
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
   const volRankMap = {};
@@ -290,15 +302,19 @@ function snapshot4h(P, b4, coreData) {
     if (vrLeader) alpha += 0.009;
     alpha += 0.003 * pz;
     const rankScore = (tbr6 - 0.5) * 2 + (m.bullBreadth - 0.5) * 0.5 - 0.3 * rv - 0.2 * resid24 + 0.05 * pz;
-    const baseQual = !idioDump && !wild && !crashBlock && bullBar && clvOk && tbrOk && A.rsi14[i] < 76;
+    const qual = !idioDump && !wild && !crashBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
+    // ترتيب الفرص: الأبعد عن قمة 30 يوماً مع شراء فوري أعلى خلال 48 ساعة
+    const tbr12 = A.hasTB && isFinite(A.tbr12[i]) ? A.tbr12[i] : 0.5;
+    let hi30 = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi30 = Math.max(hi30, A.B[j].h);
+    const pri = -(c4 / hi30 - 1) + 4 * (tbr12 - 0.5);
     Q[s] = {
-      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, baseQual,
+      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, qual, baseQual, pri,
       r6: cr6, r12: cr12, r18: cr18, idioDump, relVol, resid24, resid72, flowAccel,
       hasTB: A.hasTB, rsi: A.rsi14[i], e50: A.e50[i], alpha, rankScore, flushSetup, vrLeader, m
     };
     orderList.push(s);
   }
-  orderList.sort((a, b) => Q[b].rankScore - Q[a].rankScore);
+  orderList.sort((a, b) => Q[b].pri - Q[a].pri);
   const rsOrder = Object.keys(Q).sort((a, b) => Q[b].resid24 - Q[a].resid24);
   rsOrder.forEach((s, idx) => { Q[s].rsRank = idx + 1; });
   return { m, Q, order: orderList };
@@ -330,57 +346,54 @@ function saveState(st) {
   fs.writeFileSync(STATE_FILE, JSON.stringify(st, null, 2));
 }
 
-async function placeSpotBuy(inst, quoteAmt, stopPx, tpPx) {
-  const qtyStr = floorStep(quoteAmt, inst.quotePrecision);
-  if (Number(qtyStr) < inst.minOrderAmt) {
-    console.log(`[SKIP] ${inst.symbol}: amount $${qtyStr} < minOrderAmt $${inst.minOrderAmt}`);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// شراء بأمر Limit أعلى من السعر بـ0.3% فيتنفذ فوراً. السبب: وثائق Bybit v5 تقول إن الهدف والوقف المرفقين يعملان في السوق الفوري مع أوامر Limit فقط
+async function placeSpotBuy(inst, quoteAmt, livePx, stopPx, tpPx) {
+  const price = roundStep(livePx * 1.003, inst.tickSize), qtyStr = floorStep(quoteAmt / Number(price), inst.basePrecision);
+  const tpStr = roundStep(tpPx, inst.tickSize), slStr = roundStep(stopPx, inst.tickSize);
+  if (Number(qtyStr) < inst.minOrderQty || Number(qtyStr) * livePx < inst.minOrderAmt) {
+    console.log(`[SKIP] ${inst.symbol}: order below exchange minimum`);
     return null;
   }
-  const tpStr = roundStep(tpPx, inst.tickSize);
-  const slStr = roundStep(stopPx, inst.tickSize);
   if (!LIVE) {
-    console.log(`[DRY_RUN BUY] ${inst.symbol} $${qtyStr} | OCO TP=${tpStr} (Limit) | SL=${slStr} (Market)`);
+    console.log(`[DRY_RUN BUY] ${inst.symbol} | TP=${tpStr} (Limit) | SL=${slStr} (Market)`);
     return { orderId: 'dry-' + Date.now(), dry: true };
   }
   try {
     return await bybitReq('POST', '/v5/order/create', {
-      category: 'spot',
-      symbol: inst.symbol,
-      side: 'Buy',
-      orderType: 'Market',
-      marketUnit: 'quoteCoin',
-      qty: qtyStr,
-      takeProfit: tpStr,
-      tpLimitPrice: tpStr,
-      tpOrderType: 'Limit',
-      stopLoss: slStr,
-      slOrderType: 'Market'
+      category: 'spot', symbol: inst.symbol, side: 'Buy', orderType: 'Limit', qty: qtyStr, price, timeInForce: 'GTC',
+      takeProfit: tpStr, tpOrderType: 'Limit', tpLimitPrice: tpStr, stopLoss: slStr, slOrderType: 'Market'
     }, true);
-  } catch (e1) {
-    try {
-      return await bybitReq('POST', '/v5/order/create', {
-        category: 'spot',
-        symbol: inst.symbol,
-        side: 'Buy',
-        orderType: 'Market',
-        marketUnit: 'quoteCoin',
-        qty: qtyStr,
-        takeProfit: tpStr,
-        stopLoss: slStr,
-        tpOrderType: 'Market',
-        slOrderType: 'Market'
-      }, true);
-    } catch (e2) {
-      console.warn(`[WARN] ${inst.symbol} inline TP/SL rejected (${e2.message}), retrying plain Spot Market Buy...`);
-      return await bybitReq('POST', '/v5/order/create', {
-        category: 'spot',
-        symbol: inst.symbol,
-        side: 'Buy',
-        orderType: 'Market',
-        marketUnit: 'quoteCoin',
-        qty: qtyStr
-      }, true);
-    }
+  } catch (e) {
+    console.warn(`[SKIP] ${inst.symbol}: exchange rejected the order (${e.message}), not buying without a stop`);
+    return null;
+  }
+}
+
+// أوامر الوقف التي وضعها البوت: نعرفها من سعر الوقف نفسه، فلا نلمس أوامرك أنت على نفس العملة
+async function botStops(inst, slPx) {
+  const r = await bybitReq('GET', '/v5/order/realtime', { category: 'spot', symbol: inst.symbol, limit: '50' }, true);
+  const tol = Math.max(Number(inst.tickSize) * 1.5, slPx * 2e-4);
+  return (r.list || []).filter(o => o.side === 'Sell' && [o.stopLoss, o.triggerPrice].some(v => Number(v) > 0 && Math.abs(Number(v) - slPx) <= tol));
+}
+// يتأكد أن كمية البوت محمية بوقف على المنصة نفسها، ويضع الوقف الناقص
+async function ensureStop(inst, own, slPx) {
+  const covered = (await botStops(inst, slPx)).reduce((a, o) => a + Number(o.leavesQty || o.qty || 0), 0);
+  if (covered >= own * 0.9) return;
+  console.log(`[STOP] ${inst.symbol}: no exchange stop found for the full position, placing it`);
+  await bybitReq('POST', '/v5/order/create', {
+    category: 'spot', symbol: inst.symbol, side: 'Sell', orderType: 'Market', marketUnit: 'baseCoin',
+    qty: floorStep(own - covered, inst.basePrecision), triggerPrice: roundStep(slPx, inst.tickSize), orderFilter: 'tpslOrder'
+  }, true);
+}
+async function cancelStops(inst, slPx) {
+  for (const o of await botStops(inst, slPx)) {
+    try { await bybitReq('POST', '/v5/order/cancel', { category: 'spot', symbol: inst.symbol, orderId: o.orderId, orderFilter: 'tpslOrder' }, true); } catch (e) { }
+  }
+  if (!(await botStops(inst, slPx)).length) return;
+  for (const orderFilter of ['tpslOrder', 'OcoOrder', 'BidirectionalTpslOrder']) {
+    try { await bybitReq('POST', '/v5/order/cancel-all', { category: 'spot', symbol: inst.symbol, orderFilter }, true); } catch (e) { }
   }
 }
 
@@ -388,7 +401,7 @@ async function placeSpotCoreBuy(inst, quoteAmt) {
   const qtyStr = floorStep(quoteAmt, inst.quotePrecision);
   if (Number(qtyStr) < inst.minOrderAmt) return null;
   if (!LIVE) {
-    console.log(`[DRY_RUN CORE BUY] ${inst.symbol} $${qtyStr} (50-day SMA Core Trend)`);
+    console.log(`[DRY_RUN CORE BUY] ${inst.symbol} (50-day SMA Core Trend)`);
     return { orderId: 'dry-core-' + Date.now(), dry: true };
   }
   return await bybitReq('POST', '/v5/order/create', {
@@ -401,19 +414,17 @@ async function placeSpotCoreBuy(inst, quoteAmt) {
   }, true);
 }
 
-async function placeSpotSell(inst, baseQty, why) {
+async function placeSpotSell(inst, baseQty, why, slPx = 0) {
   const qtyStr = floorStep(baseQty, inst.basePrecision);
   if (Number(qtyStr) < inst.minOrderQty) {
-    console.log(`[SKIP SELL] ${inst.symbol}: qty ${qtyStr} < minOrderQty ${inst.minOrderQty}`);
+    console.log(`[SKIP SELL] ${inst.symbol}: below exchange minimum`);
     return null;
   }
   if (!LIVE) {
-    console.log(`[DRY_RUN SELL] ${inst.symbol} qty=${qtyStr} (${why})`);
+    console.log(`[DRY_RUN SELL] ${inst.symbol} (${why})`);
     return { orderId: 'dry-sell-' + Date.now(), dry: true };
   }
-  try {
-    await bybitReq('POST', '/v5/order/cancel-all', { category: 'spot', symbol: inst.symbol }, true);
-  } catch (e) { }
+  if (slPx) await cancelStops(inst, slPx); // أوامر الوقف تحجز العملة، فنلغيها قبل البيع
   return await bybitReq('POST', '/v5/order/create', {
     category: 'spot',
     symbol: inst.symbol,
@@ -509,7 +520,7 @@ async function fetchIntel() {
 }
 
 (async () => {
-  console.log(`=== Bybit Quant Spot Bot v3.1 (2-Stage Profit Lock) | mode=${MODE} | LIVE=${LIVE} | maxBudget=$${MAX_BUDGET || 'ALL'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
+  console.log(`=== Bybit Quant Spot Bot v4 (signal strength) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
   const st = loadState();
   if (!st.cool) st.cool = {};
   if (!st.coolLoss) st.coolLoss = {};
@@ -531,54 +542,79 @@ async function fetchIntel() {
   const latest4h = P.BTC.B[P.BTC.B.length - 1].t;
   const snap = snapshot4h(P, latest4h, coreData);
   if (!snap) throw new Error('Could not build 4h quant snapshot');
-  console.log(`Latest closed 4h bar: ${new Date(latest4h).toISOString()} | vt=${snap.m.vt.toFixed(2)}x breadth=${Math.round(snap.m.bullBreadth * 100)}% tbr24=${(snap.m.tbrMkt * 100).toFixed(1)}% premZ=${snap.m.pz.toFixed(2)}`);
+  console.log(`Latest closed 4h bar: ${new Date(latest4h).toISOString()} | vt=${snap.m.vt.toFixed(2)}x breadth=${Math.round(snap.m.bullBreadth * 100)}% tbr24=${(snap.m.tbrMkt * 100).toFixed(1)}% premZ=${snap.m.pz.toFixed(2)} btc30d=${snap.m.b180 == null ? 'n/a' : (snap.m.b180 * 100).toFixed(1) + '%'} | strength=${snap.m.st}/2`);
 
   // 3) قراءة رصيد المحفظة من Bybit (إذا كانت المفاتيح موجودة)
   let wallet = null;
   if (API_KEY && API_SECRET) {
     wallet = await getWallet();
-    console.log(`Bybit Wallet | totalEquity=$${wallet.totalEquity.toFixed(2)} | freeUSDT=$${wallet.usdtFree.toFixed(2)}`);
+    console.log('Bybit wallet: connected (amounts are not printed, Actions logs are public)');
   } else {
     if (LIVE) throw new Error('LIVE=true requires BYBIT_API_KEY and BYBIT_API_SECRET');
     console.log('[DRY_RUN] No API keys set — simulating with virtual $500 wallet.');
     wallet = { totalEquity: MAX_BUDGET || 500, usdtFree: MAX_BUDGET || 500, usdtTotal: MAX_BUDGET || 500, coins: {} };
   }
 
-  // 4) Kill Switch (حماية من التراجع الحاد)
-  const effectiveEq = MAX_BUDGET > 0 ? Math.min(wallet.totalEquity, MAX_BUDGET) : wallet.totalEquity;
-  if (effectiveEq > st.peakEq) st.peakEq = effectiveEq;
-  const ddPct = st.peakEq > 0 ? (1 - effectiveEq / st.peakEq) * 100 : 0;
-  st.killed = ddPct >= MAX_DD_PCT;
-  if (st.killed) console.warn(`[KILL SWITCH] Drawdown ${ddPct.toFixed(1)}% >= ${MAX_DD_PCT}% — pausing new buys!`);
-
-  // 5) إدارة الصفقات السريعة المفتوحة (جني 50% عند +2.0×ATR + قفل الوقف فوق الدخول عند +0.3×ATR + 50% عند +3.1×ATR أو 72س)
+  // 4) الميزانية وما يستخدمه البوت منها، وKill Switch على أرباح البوت وحده (لا على باقي محفظتك)
   const now = Date.now();
+  const budgetBase = MAX_BUDGET > 0 ? Math.min(wallet.totalEquity, MAX_BUDGET) : wallet.totalEquity;
+  const pxOf = sym => { const i = instMap[sym]; return i ? tickers[i.symbol] : null; };
+  const heldOf = sym => wallet.coins[sym]?.total || 0;
+  // كمية البوت الموجودة فعلاً على المنصة: لا نلمس عملات كانت عندك قبل دخوله
+  const ownQty = (sym, p) => LIVE && API_KEY ? Math.min(p.qty, Math.max(0, heldOf(sym) - (p.base || 0))) : p.qty;
+  const coreTarget = budgetBase * CORE_SHARE / 2;
+  // عملاتك أنت من BTC/ETH تُحسب من نصيب الجزء الأساسي (حتى حد النصيب) لكن البوت لا يبيعها
+  const coreUsed = () => Object.entries(st.corePos).reduce((a, [s, p]) => {
+    const px = pxOf(s) || p.e;
+    return a + (p.adopted ? Math.min(coreTarget, p.qty * px) : p.qty * px + Math.min(coreTarget, (p.base || 0) * px));
+  }, 0);
+  const fastUsed = () => Object.values(st.pos).reduce((a, p) => a + (p.cost || 0), 0);
+  const roomUsd = () => Math.max(0, budgetBase - coreUsed() - fastUsed());
+  const closeTrade = (sym, p, pct, x, why) => {
+    st.realized = (st.realized || 0) + (p.cost0 || p.cost) * pct / 100;
+    st.trades.push({ s: sym, t0: p.t0, t1: now, e: p.e, x, pct: +pct.toFixed(2), why, st: p.st });
+  };
+  {
+    let pnl = st.realized || 0;
+    for (const [s, p] of [...Object.entries(st.pos), ...Object.entries(st.corePos)]) {
+      const px = pxOf(s); if (!(px > 0) || p.adopted) continue;
+      pnl += p.qty * px - p.cost + (p.hit1 ? (p.cost0 - p.cost) * (p.tp1 / p.e - 1) : 0);
+    }
+    st.peakPnl = Math.max(st.peakPnl || 0, pnl);
+    const ddPct = budgetBase > 0 ? (st.peakPnl - pnl) / budgetBase * 100 : 0;
+    st.killed = ddPct >= MAX_DD_PCT;
+    if (st.killed) console.warn(`[KILL SWITCH] Bot drawdown ${ddPct.toFixed(1)}% >= ${MAX_DD_PCT}% — pausing new buys!`);
+  }
+
+  // 5) إدارة الصفقات السريعة المفتوحة. كل صفقة تحمل هدفها ووقفها ومدتها من وقت الدخول
   for (const sym of Object.keys(st.pos)) {
-    const p = st.pos[sym], inst = instMap[sym];
-    const livePx = inst ? tickers[inst.symbol] : null;
+    const p = st.pos[sym], inst = instMap[sym], livePx = pxOf(sym);
     if (!inst || !(livePx > 0)) continue;
-    const q0 = p.q0 || p.qty, beFloor = p.beStop || (p.e + BE_ATR * (p.atr || 0));
+    const holdH = p.holdH || 72, timeWhy = `وقف زمني ${holdH}س`;
+    const beFloor = p.beStop || (p.e + WEAK.beATR * (p.atr || 0));
+    const pctAt = x => p.hit1 ? 0.5 * (p.tp1 / p.e - 1) * 100 + 0.5 * (x / p.e - 1) * 100 : (x / p.e - 1) * 100;
 
     if (LIVE && API_KEY) {
-      const held = wallet.coins[sym]?.total || 0;
-      if (held < inst.minOrderQty) {
-        const leg2Pct = ((livePx / p.e - 1) * 100);
-        const leg1Pct = p.tp1 ? ((p.tp1 / p.e - 1) * 100) : leg2Pct;
-        const pct = p.hit1 ? (0.5 * leg1Pct + 0.5 * leg2Pct) : leg2Pct;
+      const own = Math.max(0, heldOf(sym) - (p.base || 0));
+      if (own < inst.minOrderQty || own * livePx < 1) {
+        // أُغلقت على المنصة بأمر الهدف أو الوقف: نسجل الأقرب للسعر الحالي منهما
+        const x = Math.abs(livePx - p.tp) < Math.abs(livePx - p.stop) ? p.tp : p.stop;
+        const pct = x === p.tp && p.split && !p.hit1 ? 50 * (p.tp1 / p.e + p.tp / p.e - 2) : pctAt(x);
         console.log(`[RECONCILED CLOSED] ${sym} (closed on exchange OCO TP/SL) ~${pct.toFixed(2)}%`);
-        st.trades.push({ s: sym, t0: p.t0, t1: now, e: p.e, x: livePx, pct: +pct.toFixed(2), why: p.hit1 ? 'أُغلقت بعد جني الهدف 1 (TP/SL)' : 'أُغلقت على المنصة (TP/SL)' });
+        closeTrade(sym, p, pct, x, p.hit1 ? 'أُغلقت بعد جني الهدف 1 (TP/SL)' : 'أُغلقت على المنصة (TP/SL)');
         st.cool[sym] = now;
         if (pct < -1.5) st.coolLoss[sym] = now;
         delete st.pos[sym];
+        saveState(st);
         continue;
       }
-      // رصد تحقق النصف الأول (50%) على المنصة وقفل الوقف فوق الدخول فوراً
-      if (p.split && !p.hit1 && (held <= q0 * 0.65 || (p.tp1 && livePx >= p.tp1))) {
+      // تحقق الهدف 1 على المنصة (بيع النصف): ارفع الوقف فوق الدخول
+      if (p.split && !p.hit1 && own <= (p.q0 || p.qty) * 0.65) {
         p.hit1 = true;
-        p.qty = held;
+        p.qty = own;
         p.cost = (p.cost0 || p.cost) * 0.5;
         p.stop = Math.max(p.stop, beFloor);
-        console.log(`[PROFIT LOCKED] ${sym}: 50% banked at TP1 (${p.tp1?.toFixed(6)}), stop locked above entry at ${p.stop.toFixed(6)}`);
+        console.log(`[PROFIT LOCKED] ${sym}: 50% banked at TP1 (${p.tp1?.toFixed(6)}), stop raised to ${p.stop.toFixed(6)}`);
       }
     } else if (!p.hit1 && p.split && p.tp1 && livePx >= p.tp1) {
       await placeSpotSell(inst, p.qty * 0.5, 'الهدف 1 (جني 50%)');
@@ -588,63 +624,87 @@ async function fetchIntel() {
       p.qty *= 0.5;
       p.cost = halfCost;
       p.stop = Math.max(p.stop, beFloor);
-      console.log(`[DRY_RUN PROFIT LOCKED] ${sym}: 50% banked at TP1, stop locked at ${p.stop.toFixed(6)}`);
+      console.log(`[DRY_RUN PROFIT LOCKED] ${sym}: 50% banked at TP1, stop raised to ${p.stop.toFixed(6)}`);
     }
 
     let exitWhy = null;
     if (livePx <= p.stop) exitWhy = p.hit1 ? 'قفل ربح بعد الهدف 1' : 'وقف خسارة';
     else if (livePx >= p.tp) exitWhy = p.hit1 ? 'الهدف 2 الكامل' : 'الهدف';
-    else if ((now - p.t0) / 36e5 >= HOLD_H) exitWhy = p.hit1 ? 'هدف 1 + وقف زمني 72س' : 'وقف زمني 72س';
+    else if ((now - p.t0) / 36e5 >= holdH) exitWhy = p.hit1 ? `هدف 1 + ${timeWhy}` : timeWhy;
 
+    if (!exitWhy && LIVE && API_KEY) {
+      try { await ensureStop(inst, ownQty(sym, p), p.sl0 || p.stop); } catch (e) { console.warn(`[STOP WARN] ${sym}: ${e.message}`); }
+    }
     if (exitWhy) {
-      const qtyToSell = (LIVE && API_KEY) ? (wallet.coins[sym]?.total || p.qty) : p.qty;
-      await placeSpotSell(inst, qtyToSell, exitWhy);
-      const leg2Pct = ((livePx / p.e - 1) * 100);
-      const leg1Pct = p.tp1 ? ((p.tp1 / p.e - 1) * 100) : leg2Pct;
-      const pct = p.hit1 ? (0.5 * leg1Pct + 0.5 * leg2Pct) : leg2Pct;
-      st.trades.push({ s: sym, t0: p.t0, t1: now, e: p.e, x: livePx, pct: +pct.toFixed(2), why: exitWhy });
+      try { await placeSpotSell(inst, ownQty(sym, p), exitWhy, p.sl0 || p.stop); }
+      catch (e) { console.warn(`[SELL WARN] ${sym}: ${e.message}, will retry next hour`); continue; }
+      const pct = pctAt(livePx);
+      closeTrade(sym, p, pct, livePx, exitWhy);
       st.cool[sym] = now;
       if (pct < -1.5) st.coolLoss[sym] = now;
       delete st.pos[sym];
-      if (!LIVE) wallet.usdtFree += p.cost * (1 + leg2Pct / 100);
+      saveState(st);
+      if (!LIVE) wallet.usdtFree += p.cost * (livePx / p.e);
     }
   }
+  if (LIVE && API_KEY) { try { wallet = await getWallet(); } catch (e) { } }
 
   // 5b) إدارة الجزء الأساسي BTC وETH (متوسط 50 يوماً اليومي)
-  const budgetBase = MAX_BUDGET > 0 ? Math.min(wallet.totalEquity, MAX_BUDGET) : wallet.totalEquity;
   if (CORE_SHARE > 0 && coreData) {
     for (const sym of ['BTC', 'ETH']) {
       if (st.pos[sym]) continue; // لا تتدخل إن كانت هناك صفقة سريعة قديمة مفتوحة
-      const cs = coreData[sym], inst = instMap[sym], livePx = inst ? tickers[inst.symbol] : null;
+      const cs = coreData[sym], inst = instMap[sym], livePx = pxOf(sym), cp = st.corePos[sym];
       if (!cs || !inst || !(livePx > 0)) continue;
-      if (!cs.on && st.corePos[sym]) {
-        const cp = st.corePos[sym];
-        const qtyToSell = (LIVE && API_KEY) ? (wallet.coins[sym]?.total || cp.qty) : cp.qty;
-        await placeSpotSell(inst, qtyToSell, 'الجزء الأساسي: إغلاق يومي تحت متوسط 50 يوماً');
-        const pct = ((livePx / cp.e - 1) * 100);
-        st.trades.push({ s: sym, t0: cp.t0, t1: now, e: cp.e, x: livePx, pct: +pct.toFixed(2), why: 'خروج أساسي (تحت متوسط 50ي)' });
+      const targetUsd = coreTarget;
+      const buyCore = async need => {
+        const spend = Math.min(wallet.usdtFree * 0.995, need, roomUsd());
+        if (spend < Math.max(15, inst.minOrderAmt)) return 0;
+        try { if (!(await placeSpotCoreBuy(inst, spend))) return 0; } catch (e) { console.warn(`[CORE WARN] ${sym}: ${e.message}`); return 0; }
+        wallet.usdtFree -= spend;
+        return spend;
+      };
+      const sellCore = async (qty, why) => {
+        try { return await placeSpotSell(inst, qty, why); } catch (e) { console.warn(`[CORE WARN] ${sym}: ${e.message}, will retry next hour`); return null; }
+      };
+      if (!cs.on && cp) {
+        if (cp.adopted) console.log(`[CORE] ${sym}: trend is off. These coins were yours before the bot, so it will not sell them.`);
+        else {
+          if (!(await sellCore(ownQty(sym, cp), 'الجزء الأساسي: إغلاق يومي تحت متوسط 50 يوماً')) && ownQty(sym, cp) >= inst.minOrderQty) continue;
+          const pnl = cp.qty * livePx - cp.cost + (cp.real || 0), pct = pnl / (cp.cost0 || cp.cost) * 100;
+          st.realized = (st.realized || 0) + cp.qty * livePx - cp.cost;
+          st.trades.push({ s: sym, t0: cp.t0, t1: now, e: cp.e, x: livePx, pct: +pct.toFixed(2), why: 'خروج أساسي (تحت متوسط 50ي)' });
+          if (LIVE && API_KEY) { try { wallet = await getWallet(); } catch (e) { } }
+          else wallet.usdtFree += cp.qty * livePx;
+        }
         delete st.corePos[sym];
-        if (LIVE && API_KEY) { try { wallet = await getWallet(); } catch (e) { } }
-        else wallet.usdtFree += cp.cost * (1 + pct / 100);
-      } else if (cs.on && !st.corePos[sym] && !st.killed) {
-        const heldUsd = (LIVE && API_KEY) ? (wallet.coins[sym]?.usdValue || 0) : 0;
-        const targetUsd = budgetBase * (CORE_SHARE / 2);
-        const needUsd = targetUsd - heldUsd;
+      } else if (cs.on && !cp && !st.killed) {
+        const base = LIVE && API_KEY ? heldOf(sym) : 0, heldUsd = base * livePx;
         if (heldUsd >= targetUsd * 0.8) {
-          st.corePos[sym] = { e: livePx, qty: (wallet.coins[sym]?.total || targetUsd / livePx), cost: heldUsd, t0: now, ma: cs.ma, core: true };
+          st.corePos[sym] = { e: livePx, qty: base, cost: heldUsd, t0: now, ma: cs.ma, day: cs.day, core: true, adopted: true };
         } else {
-          const spend = Math.min(wallet.usdtFree * 0.995, needUsd);
-          if (spend >= Math.max(15, inst.minOrderAmt)) {
-            const ord = await placeSpotCoreBuy(inst, spend);
-            if (ord) {
-              wallet.usdtFree -= spend;
-              st.corePos[sym] = { e: livePx, qty: spend / livePx, cost: spend, t0: now, ma: cs.ma, core: true, orderId: ord.orderId || null };
+          const spend = await buyCore(targetUsd - heldUsd);
+          if (spend) st.corePos[sym] = { e: livePx, qty: spend / livePx, cost: spend, cost0: spend, base, t0: now, ma: cs.ma, day: cs.day, core: true };
+        }
+      } else if (cp) {
+        cp.ma = cs.ma;
+        // ضبط النصيب مرة يومياً إذا ابتعد أكثر من خُمسه (مثلاً لأن صفقة قوية كانت تستخدم كاشه)
+        if (!cp.adopted && cp.day !== cs.day) {
+          cp.day = cs.day;
+          const gap = targetUsd - (cp.qty + (cp.base || 0)) * livePx;
+          if (gap >= targetUsd / 5 && !st.killed) {
+            const spend = await buyCore(gap), dq = spend / livePx;
+            if (spend) { cp.e = (cp.e * cp.qty + livePx * dq) / (cp.qty + dq); cp.qty += dq; cp.cost += spend; cp.cost0 = (cp.cost0 || 0) + spend; }
+          } else if (gap <= -targetUsd / 5) {
+            const k = Math.min(1, -gap / (cp.qty * livePx));
+            if (await sellCore(Math.min(cp.qty * k, ownQty(sym, cp)), 'تخفيف الجزء الأساسي للنصيب')) {
+              const net = cp.qty * k * livePx, gain = net - cp.cost * k;
+              st.realized = (st.realized || 0) + gain; cp.real = (cp.real || 0) + gain;
+              cp.qty *= 1 - k; cp.cost *= 1 - k; wallet.usdtFree += net;
             }
           }
         }
-      } else if (st.corePos[sym]) {
-        st.corePos[sym].ma = cs.ma;
       }
+      saveState(st);
     }
   }
 
@@ -654,17 +714,17 @@ async function fetchIntel() {
   for (const s of snap.order) {
     if (CORE_SHARE > 0 && (s === 'BTC' || s === 'ETH')) continue;
     const q = snap.Q[s];
-    if (!q || !q.baseQual || q.alpha < ALPHA_MIN) continue;
+    if (!q || !q.qual || q.alpha < ALPHA_MIN) continue;
     const ic = intel && intel.coins ? intel.coins[s] : null;
     if (ic && ic.deriv && ic.deriv.s != null && ic.deriv.s <= -35) {
       console.log(`[SKIP TRAP] ${s}: leverage trap detected on OKX derivatives (s=${ic.deriv.s})`);
       continue;
     }
     const full = Object.keys(AGENTS).filter(k => AGENTS[k](q));
-    const by = full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q)));
-    candidates.push({ s, q, by: by.length ? by : ['breakout', 'momentum'] });
+    candidates.push({ s, q, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
   }
-  console.log(`Qualifying 4h fast signals (${candidates.length}):`, candidates.slice(0, 6).map(x => `${x.s}(score=${(x.q.alpha * 1000).toFixed(1)},tbr=${(x.q.tbr6 * 100).toFixed(1)}%,clv=${Math.round(x.q.clv * 100)}%)`).join(', ') || 'none');
+  const st4 = snap.m.st, plan = st4 > 0 ? STRONG : WEAK;
+  console.log(`Qualifying 4h fast signals (${candidates.length}, strength ${st4}/2):`, candidates.slice(0, 6).map(x => `${x.s}(score=${(x.q.alpha * 1000).toFixed(1)},tbr=${(x.q.tbr6 * 100).toFixed(1)}%)`).join(', ') || 'none');
 
   if (isNew4h && !st.killed) {
     const actionable = candidates.filter(({ s }) =>
@@ -672,62 +732,72 @@ async function fetchIntel() {
       !(st.cool[s] && now - st.cool[s] < COOLDOWN_H * 36e5) &&
       !(st.coolLoss[s] && now - st.coolLoss[s] < LOSS_COOL_H * 36e5)
     );
-
-    let freeUsdt = wallet.usdtFree;
-    const fastCap = budgetBase * (1 - CORE_SHARE);
-    let fastUsed = Object.values(st.pos).reduce((sum, p) => sum + (p.cost || 0), 0);
-    const slotFrac = (MAX_POS === 4 ? 0.33 : (1 / MAX_POS)) * (1 - CORE_SHARE);
+    // القوية تستخدم أيضاً كاش الجزء الأساسي الفاضي حتى نصف حصته، ومجموع كل شيء لا يتجاوز الميزانية
+    const fastCap = budgetBase * (st4 > 0 ? 1 - CORE_SHARE / 2 : 1 - CORE_SHARE), slotUsd = budgetBase * STRONG_SLOT * plan.size;
 
     for (const { s, q, by } of actionable) {
       if (Object.keys(st.pos).length >= MAX_POS) break;
-      const fastLeft = Math.max(0, fastCap - fastUsed);
-      if (fastLeft < 15) break;
       const inst = instMap[s];
       if (!inst) { console.log(`[SKIP] ${s} not listed on Bybit Spot USDT`); continue; }
-      const livePx = tickers[inst.symbol];
+      const livePx = pxOf(s);
       if (!(livePx > 0)) continue;
       if (livePx / q.c4 - 1 > 0.022 || livePx / q.c4 - 1 < -0.025) {
         console.log(`[SKIP DRIFT] ${s} livePx=${livePx} vs c4=${q.c4}`);
         continue;
       }
-      const stop = livePx - q.atr4 * STOP_ATR;
-      const beStop = livePx + q.atr4 * BE_ATR;
-      const tp1 = livePx + q.atr4 * TP1_ATR;
-      const tp2 = livePx + q.atr4 * TP2_ATR;
-      if ((livePx - stop) / livePx < 0.006) continue;
-
-      const slotUsd = budgetBase * slotFrac;
-      const spend = Math.min(freeUsdt * 0.995, fastLeft, slotUsd);
-      if (spend < Math.max(15, inst.minOrderAmt)) {
-        console.log(`[SKIP CASH] ${s}: spend $${spend.toFixed(2)} too small (freeUSDT=$${freeUsdt.toFixed(2)}, fastLeft=$${fastLeft.toFixed(2)})`);
-        continue;
+      if (q.atr4 * STOP_ATR / livePx < 0.006) continue;
+      const spend = Math.min(wallet.usdtFree * 0.995, fastCap - fastUsed(), roomUsd(), slotUsd);
+      if (spend < Math.max(slotUsd * 0.5, minUsd(inst))) {
+        console.log(`[SKIP CASH] ${s}: not enough free budget for a full position`);
+        break;
       }
-      // تنفيذ مزدوج على خوادم Bybit مباشرةً: 50% بهدف Limit أول (+2.0×ATR) و50% بهدف Limit ثانٍ (+3.1×ATR)
-      const canSplit = spend >= 2 * Math.max(10, inst.minOrderAmt);
-      let actualSpend = 0, ord1 = null, ord2 = null;
+      const stop = livePx - q.atr4 * STOP_ATR, tp1 = plan.tp1ATR ? livePx + q.atr4 * plan.tp1ATR : 0, tp = livePx + q.atr4 * (plan.tp1ATR ? plan.tp2ATR : plan.tpATR);
+      // العادية: أمران (نصف لكل هدف) على خوادم Bybit مباشرة. القوية: أمر واحد بهدف واحد. والوقف على المنصة في كل الحالات
+      const canSplit = !!tp1 && spend >= 2 * minUsd(inst), base = LIVE && API_KEY ? heldOf(s) : 0;
+      let cost = 0, ord1 = null, ord2 = null;
       if (canSplit) {
         const half = +(spend * 0.5).toFixed(2);
-        ord1 = await placeSpotBuy(inst, half, stop, tp1);
+        ord1 = await placeSpotBuy(inst, half, livePx, stop, tp1);
         if (ord1) {
-          actualSpend += half;
-          ord2 = await placeSpotBuy(inst, +(spend - half).toFixed(2), stop, tp2);
-          if (ord2) actualSpend += +(spend - half).toFixed(2);
+          cost = half;
+          ord2 = await placeSpotBuy(inst, +(spend - half).toFixed(2), livePx, stop, tp);
+          if (ord2) cost += +(spend - half).toFixed(2);
         }
       } else {
-        ord1 = await placeSpotBuy(inst, spend, stop, tp1);
-        if (ord1) actualSpend = spend;
+        ord1 = await placeSpotBuy(inst, spend, livePx, stop, tp1 || tp);
+        if (ord1) cost = spend;
       }
-      if (actualSpend > 0) {
-        freeUsdt -= actualSpend;
-        fastUsed += actualSpend;
-        const totQty = actualSpend / livePx;
-        st.pos[s] = {
-          e: livePx, qty: totQty, q0: totQty, cost: actualSpend, cost0: actualSpend,
-          split: !!(ord1 && ord2), hit1: false, t0: now, hi: livePx,
-          atr: q.atr4, stop, beStop, tp1, tp: (ord1 && ord2) ? tp2 : tp1, by,
-          orderId: ord1?.orderId || null, orderId2: ord2?.orderId || null
-        };
-      }
+      if (!(cost > 0)) continue;
+      let qty = cost / livePx, split = !!(ord1 && ord2);
+      if (LIVE) {
+        // نسجل ما اشتُري فعلاً، ونلغي الباقي من الأمر، ونتأكد أن الوقف موجود على المنصة. إذا تعذر الوقف نبيع فوراً
+        const want = qty;
+        for (let i = 0; i < 4; i++) {
+          await sleep(700);
+          try { wallet = await getWallet(); } catch (e) { }
+          if (heldOf(s) - base >= want * 0.97) break;
+        }
+        for (const o of [ord1, ord2]) if (o) { try { await bybitReq('POST', '/v5/order/cancel', { category: 'spot', symbol: inst.symbol, orderId: o.orderId }, true); } catch (e) { } }
+        try { wallet = await getWallet(); } catch (e) { }
+        qty = Math.min(want, Math.max(0, heldOf(s) - base));
+        if (qty < inst.minOrderQty || qty * livePx < 1) { console.log(`[NOT FILLED] ${s}: buy order was not filled, cancelled`); continue; }
+        cost = qty * livePx;
+        try {
+          await ensureStop(inst, qty, stop);
+          split = split && (await botStops(inst, stop)).length > 1; // هدف لكل نصف على المنصة
+        }
+        catch (e) {
+          console.warn(`[NO STOP] ${s}: could not place a stop (${e.message}), selling back`);
+          try { await placeSpotSell(inst, qty, 'تعذر وضع الوقف', stop); wallet = await getWallet(); st.cool[s] = now; saveState(st); continue; }
+          catch (e2) { console.warn(`[SELL WARN] ${s}: ${e2.message}, will retry next hour`); }
+        }
+      } else wallet.usdtFree -= cost;
+      st.pos[s] = {
+        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: st4, holdH: plan.holdH,
+        stop, sl0: Number(roundStep(stop, inst.tickSize)), beStop: livePx + q.atr4 * WEAK.beATR, tp1: split ? tp1 : 0, tp: split || !tp1 ? tp : tp1, by,
+        orderId: ord1?.orderId || null, orderId2: ord2?.orderId || null
+      };
+      saveState(st);
     }
     st.last4h = latest4h;
   } else if (!isNew4h) {
@@ -754,6 +824,7 @@ async function fetchIntel() {
         avg: +(bp ? bp.e : cp ? cp.e : px).toPrecision(6),
         stop: bp ? +bp.stop.toPrecision(6) : (cp && cp.ma ? +(cp.ma * 0.99).toPrecision(6) : 0),
         tp: bp ? +bp.tp.toPrecision(6) : 0,
+        st: bp ? bp.st : undefined,
         core: !!cp,
         byBot: !!(bp || cp)
       });
@@ -792,8 +863,7 @@ async function fetchIntel() {
       const gj = await gr.json();
       if (!gr.ok) throw new Error(gj.message || `HTTP ${gr.status}`);
       st.gistId = gj.id;
-      if (!gid) console.log(`[GIST SYNC] Created Secret Gist! Paste this ID in your site (محفظتي -> مزامنة بوت Bybit): ${gj.id}`);
-      else console.log(`[GIST SYNC] Updated Secret Gist ${gj.id} | cash=$${pfPayload.cash} | holds=${holds.length}`);
+      console.log(gid ? '[GIST SYNC] Updated your secret gist' : '[GIST SYNC] Created a secret gist. Open gist.github.com from your account, copy its ID and paste it in the site (محفظتي ← مزامنة بوت Bybit). The ID is not printed here because this log is public.');
     }
   } catch (e) {
     console.warn(`[GIST SYNC WARN] ${e.message}`);

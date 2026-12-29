@@ -46,7 +46,7 @@ jobs:
           BYBIT_MODE: ${{ vars.BYBIT_MODE || 'live' }}
           BYBIT_LIVE: ${{ inputs.live || vars.BYBIT_LIVE || 'false' }}
           MAX_BUDGET_USD: ${{ inputs.max_budget || vars.MAX_BUDGET_USD || '500' }}
-          MAX_POS: ${{ vars.MAX_POS || '4' }}
+          MAX_POS: ${{ vars.MAX_POS || '5' }}
           MAX_DD_PCT: ${{ vars.MAX_DD_PCT || '15' }}
 
       - name: Save private bot state
