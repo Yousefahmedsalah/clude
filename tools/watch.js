@@ -21,7 +21,7 @@ if(process.env.TEST==='1'){(async()=>{const r=await fetch('https://ntfy.sh/'+TOP
     // التوصيات تُحسب على آخر شمعة مغلقة (نفس منطق الاختبار التاريخي) لتفادي الإشارات الوهمية من الشمعة المفتوحة
     const bak={};for(const k in S.data){const d=S.data[k];if(d.base&&d.base.length&&d.base[d.base.length-1].t+(d.baseMs||36e5)>Date.now()){bak[k]=d.base;d.base=d.base.slice(0,-1)}}CACHE.clear();
     const B=buildRecs();for(const k in bak)S.data[k].base=bak[k];CACHE.clear();
-    for(const x of B.core)if(x.st.since&&Date.now()-x.st.since<1728e5)r.push({k:'core:'+x.sym+':'+x.st.since,t:x.st.on?'الجزء الأساسي: اشترِ '+x.sym+'. أغلقت اليومية فوق متوسط 50 يوماً.':'الجزء الأساسي: بِع كل '+x.sym+'. أغلقت اليومية تحت متوسط 50 يوماً.',pri:5,ttl:72});
+    for(const x of B.core)if(x.st.since&&Date.now()-x.st.since<1728e5)r.push({k:'core:'+x.sym+':'+x.st.since,t:x.st.via==='prem'?'الجزء الأساسي: اشترِ '+x.sym+'. قفزت علاوة Coinbase (طلب أمريكي قوي)، دخول مؤقت لعشرة أيام.':x.st.on?'الجزء الأساسي: اشترِ '+x.sym+'. أغلقت اليومية فوق متوسط 50 يوماً.':'الجزء الأساسي: بِع كل '+x.sym+'. '+(x.st.exPrem?'انتهت قفزة علاوة Coinbase والسعر تحت متوسط 50 يوماً.':'أغلقت اليومية تحت متوسط 50 يوماً.'),pri:5,ttl:72});
     for(const x of B.sells)r.push({k:'sell:'+x.o.sym,t:'توصية بيع: '+x.o.sym+' (بيع '+Math.round(x.pct)+'%). افتح الموقع للتفاصيل.',pri:4});
     for(const h of S.pf.holds){const d=retOver(h.sym,24);if(isFinite(d)&&d<=-.08)r.push({k:'drop:'+h.sym,t:'تحذير: '+h.sym+' نازلة '+(d*100).toFixed(1)+'% خلال 24 ساعة.',pri:5})}
     for(const x of B.buys)r.push({k:'buy:'+x.sym,t:'فرصة شراء: '+x.sym+' (إشارة '+x.conf+'، قوة '+x.conv+'). افتح الموقع للمبلغ والهدف والوقف.',pri:x.str?5:4});

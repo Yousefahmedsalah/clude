@@ -1,9 +1,10 @@
-// بوت التداول التلقائي الفوري v4 (Bybit v5 Spot فقط — بدون رافعة وبدون صلاحية سحب)
+// بوت التداول التلقائي الفوري v5 (Bybit v5 Spot فقط — بدون رافعة وبدون صلاحية سحب)
 // يجمع:
-//   1) الجزء الأساسي (50% افتراضياً): BTC وETH فوق متوسط 50 يوماً اليومي (بهامش 1%)، وإلا فكاش USDT
+//   1) الجزء الأساسي (50% افتراضياً): BTC وETH فوق متوسط 50 يوماً اليومي (بهامش 1%)، أو أول 10 أيام من قفزة علاوة Coinbase، وإلا فكاش USDT
 //   2) علاوة Coinbase المؤسسية (BTC-USD مقابل BTCUSDT)
 //   3) صفقات سريعة حجمها وهدفها ومدتها حسب قوة السوق (BTC طالع 10%+ خلال 30 يوماً، وعلاوة Coinbase Z ≥ 0.75):
 //      قوية (شرط أو شرطان): ربع الميزانية، هدف واحد +3.5×ATR، حتى 96س. عادية: 8.25%، نصف عند +2×ATR ثم وقف +0.3×ATR والباقي عند +3.1×ATR، حتى 72س
+//      العادية تُلغى إذا هبطت علاوة العقود الدائمة عن معتادها. وبالسوق القوي بعد تراجع تدخل أيضاً إشارات أصغر (درجة 6 إلى 8) بحجم 8.25% وبحد أقصى 3
 //   4) حماية: لا شراء بدون وقف على المنصة، ولا يبيع إلا الكمية التي اشتراها هو، ولا يتجاوز الميزانية، ولا يطبع مبالغك (سجلات Actions عامة)
 // المتغيرات البيئية:
 //   BYBIT_API_KEY, BYBIT_API_SECRET  (مفاتيح Bybit بصلاحية Spot Trade فقط بدون سحب)
@@ -29,8 +30,9 @@ const CORE_SHARE = Math.min(0.8, Math.max(0, Number(process.env.CORE_SHARE ?? 0.
 const MAX_POS = Math.min(10, Math.max(1, Number(process.env.MAX_POS || 5) || 5));
 const MAX_DD_PCT = Math.min(50, Math.max(3, Number(process.env.MAX_DD_PCT || 15) || 15));
 const COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v4). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
+// قوة الإشارة (v5). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
+const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3; // st = 3 للصفقة الصغيرة الإضافية
 const WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
 const STRONG_SLOT = Math.min(0.25, 0.5 * (1 - CORE_SHARE)); // حصة الصفقة القوية من الميزانية
 const minUsd = inst => Math.max(6, inst.minOrderAmt * 1.1);
@@ -271,12 +273,15 @@ function snapshot4h(P, b4, coreData) {
   }
   const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
   const b180 = ib != null && ib >= 180 ? Ab.c[ib] / Ab.c[ib - 180] - 1 : null; // صعود BTC خلال 30 يوماً
+  const pf = coreData && coreData.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null; // علاوة العقود الدائمة (قراءة فقط)
   const m = {
     n, r6: r6 / n, r12: r12 / n, r18: r18 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
     b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180,
-    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0)
+    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
   };
+  m.weakBlock = m.st === 0 && perp != null && perp < PERP_MIN; // سوق عادي والمتداولون يخرجون: لا نشتري
+  m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
   const volRankMap = {};
   volSyms.forEach((s, idx) => { volRankMap[s] = volSyms.length > 1 ? idx / (volSyms.length - 1) : 0.5; });
@@ -302,7 +307,7 @@ function snapshot4h(P, b4, coreData) {
     if (vrLeader) alpha += 0.009;
     alpha += 0.003 * pz;
     const rankScore = (tbr6 - 0.5) * 2 + (m.bullBreadth - 0.5) * 0.5 - 0.3 * rv - 0.2 * resid24 + 0.05 * pz;
-    const qual = !idioDump && !wild && !crashBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
+    const qual = !idioDump && !wild && !crashBlock && !m.weakBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
     // ترتيب الفرص: الأبعد عن قمة 30 يوماً مع شراء فوري أعلى خلال 48 ساعة
     const tbr12 = A.hasTB && isFinite(A.tbr12[i]) ? A.tbr12[i] : 0.5;
     let hi30 = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi30 = Math.max(hi30, A.B[j].h);
@@ -435,9 +440,12 @@ async function placeSpotSell(inst, baseQty, why, slPx = 0) {
   }, true);
 }
 
-// جلب حالة الجزء الأساسي BTC/ETH (متوسط 50 يوماً) وعلاوة Coinbase من الموقع أو حسابها مباشرة
+// قفزة علاوة Coinbase: الجزء الأساسي يدخل أول 10 أيام منها ولو كان السعر تحت المتوسط (الحساب في tools/core.js)
+// بلا بيانات علاوة أو بيانات أقدم من 3 أيام: لا دخول جديد، والمركز المفتوح بسببها يبقى حتى تنتهي أيامه العشرة
+const premBoost = (coreFile, t, held) => { const p = coreFile && coreFile.prem, age = p ? t - (p.day + 864e5) : 0; return p && age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.boost : !!held && t - held.t0 < 10 * 864e5; };
+
+// جلب حالة الجزء الأساسي BTC/ETH (متوسط 50 يوماً) وعلاوة Coinbase والعقود من الموقع أو حسابها مباشرة
 async function fetchCore() {
-  const DAY = 864e5;
   const urls = [process.env.CORE_URL || 'https://yousefahmedsalah.github.io/clude/data/core.json'];
   for (const u of urls) {
     try {
@@ -455,43 +463,8 @@ async function fetchCore() {
       if (j && j.ts && Date.now() - j.ts <= 36 * 36e5 && j.BTC && j.ETH) return j;
     }
   } catch (e) { }
-  // احتياطي مباشر من Binance 1d + Coinbase BTC-USD
-  try {
-    const now = Date.now(), today = Math.floor(now / DAY) * DAY, out = { ts: now };
-    const D = {};
-    for (const s of ['BTC', 'ETH']) {
-      const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${s}USDT&interval=1d&limit=200`);
-      if (!r.ok) return null;
-      const j = await r.json();
-      D[s] = j.filter(k => k[0] < today).map(k => [k[0], +k[4]]);
-      const a = D[s]; if (a.length < 55) return null;
-      let on = false, since = null;
-      for (let i = 49; i < a.length; i++) {
-        let ma = 0; for (let j2 = i - 49; j2 <= i; j2++) ma += a[j2][1] / 50;
-        const c = a[i][1], was = on;
-        if (c > ma * 1.01) on = true; else if (c < ma * 0.99) on = false;
-        if (on !== was || since == null) since = a[i][0] + DAY;
-        if (i === a.length - 1) out[s] = { on, since, day: a[i][0], c, ma: +ma.toFixed(4) };
-      }
-    }
-    try {
-      const T1 = (now / 1e3) | 0;
-      const cr = await fetch(`https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?granularity=ONE_DAY&start=${T1 - 120 * 86400}&end=${T1}`);
-      if (cr.ok) {
-        const cb = (await cr.json()).candles || [];
-        const m = new Map(cb.map(c => [+c.start * 1e3, +c.close]));
-        const a = D.BTC.filter(x => m.has(x[0])).slice(-80);
-        const p = a.map(x => (m.get(x[0]) / x[1] - 1) * 1e4);
-        const s = p.map((_, i) => i < 6 ? NaN : p.slice(i - 6, i + 1).reduce((x, y) => x + y, 0) / 7).slice(-60);
-        if (s.length === 60 && s.every(isFinite)) {
-          const mu = s.reduce((x, y) => x + y, 0) / 60;
-          const sd = Math.sqrt(s.reduce((x, y) => x + (y - mu) ** 2, 0) / 60) || 1;
-          out.prem = { z: +((s[59] - mu) / sd).toFixed(3), bps: +s[59].toFixed(2), day: a[a.length - 1][0] };
-        }
-      }
-    } catch (e) { }
-    return out;
-  } catch (e) { }
+  // احتياطي: نفس الحساب مباشرة من المصادر العامة
+  try { return await require('./core.js').computeCore(null); } catch (e) { }
   return null;
 }
 
@@ -520,7 +493,7 @@ async function fetchIntel() {
 }
 
 (async () => {
-  console.log(`=== Bybit Quant Spot Bot v4 (signal strength) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
+  console.log(`=== Bybit Quant Spot Bot v5 (signal strength) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
   const st = loadState();
   if (!st.cool) st.cool = {};
   if (!st.coolLoss) st.coolLoss = {};
@@ -655,7 +628,7 @@ async function fetchIntel() {
       if (st.pos[sym]) continue; // لا تتدخل إن كانت هناك صفقة سريعة قديمة مفتوحة
       const cs = coreData[sym], inst = instMap[sym], livePx = pxOf(sym), cp = st.corePos[sym];
       if (!cs || !inst || !(livePx > 0)) continue;
-      const targetUsd = coreTarget;
+      const targetUsd = coreTarget, hold = cs.on || premBoost(coreData, now, cp && !cp.ma ? cp : null), ma = cs.on ? cs.ma : 0; // دخول القفزة بلا وقف سعري: يخرج بعد 10 أيام
       const buyCore = async need => {
         const spend = Math.min(wallet.usdtFree * 0.995, need, roomUsd());
         if (spend < Math.max(15, inst.minOrderAmt)) return 0;
@@ -666,27 +639,27 @@ async function fetchIntel() {
       const sellCore = async (qty, why) => {
         try { return await placeSpotSell(inst, qty, why); } catch (e) { console.warn(`[CORE WARN] ${sym}: ${e.message}, will retry next hour`); return null; }
       };
-      if (!cs.on && cp) {
+      if (!hold && cp) {
         if (cp.adopted) console.log(`[CORE] ${sym}: trend is off. These coins were yours before the bot, so it will not sell them.`);
         else {
-          if (!(await sellCore(ownQty(sym, cp), 'الجزء الأساسي: إغلاق يومي تحت متوسط 50 يوماً')) && ownQty(sym, cp) >= inst.minOrderQty) continue;
+          if (!(await sellCore(ownQty(sym, cp), cp.ma ? 'الجزء الأساسي: إغلاق يومي تحت متوسط 50 يوماً' : 'الجزء الأساسي: انتهت قفزة علاوة Coinbase')) && ownQty(sym, cp) >= inst.minOrderQty) continue;
           const pnl = cp.qty * livePx - cp.cost + (cp.real || 0), pct = pnl / (cp.cost0 || cp.cost) * 100;
           st.realized = (st.realized || 0) + cp.qty * livePx - cp.cost;
-          st.trades.push({ s: sym, t0: cp.t0, t1: now, e: cp.e, x: livePx, pct: +pct.toFixed(2), why: 'خروج أساسي (تحت متوسط 50ي)' });
+          st.trades.push({ s: sym, t0: cp.t0, t1: now, e: cp.e, x: livePx, pct: +pct.toFixed(2), why: cp.ma ? 'خروج أساسي (تحت متوسط 50ي)' : 'خروج أساسي (انتهت قفزة العلاوة)' });
           if (LIVE && API_KEY) { try { wallet = await getWallet(); } catch (e) { } }
           else wallet.usdtFree += cp.qty * livePx;
         }
         delete st.corePos[sym];
-      } else if (cs.on && !cp && !st.killed) {
+      } else if (hold && !cp && !st.killed) {
         const base = LIVE && API_KEY ? heldOf(sym) : 0, heldUsd = base * livePx;
         if (heldUsd >= targetUsd * 0.8) {
-          st.corePos[sym] = { e: livePx, qty: base, cost: heldUsd, t0: now, ma: cs.ma, day: cs.day, core: true, adopted: true };
+          st.corePos[sym] = { e: livePx, qty: base, cost: heldUsd, t0: now, ma, day: cs.day, core: true, adopted: true };
         } else {
           const spend = await buyCore(targetUsd - heldUsd);
-          if (spend) st.corePos[sym] = { e: livePx, qty: spend / livePx, cost: spend, cost0: spend, base, t0: now, ma: cs.ma, day: cs.day, core: true };
+          if (spend) st.corePos[sym] = { e: livePx, qty: spend / livePx, cost: spend, cost0: spend, base, t0: now, ma, day: cs.day, core: true };
         }
       } else if (cp) {
-        cp.ma = cs.ma;
+        cp.ma = ma;
         // ضبط النصيب مرة يومياً إذا ابتعد أكثر من خُمسه (مثلاً لأن صفقة قوية كانت تستخدم كاشه)
         if (!cp.adopted && cp.day !== cs.day) {
           cp.day = cs.day;
@@ -714,15 +687,16 @@ async function fetchIntel() {
   for (const s of snap.order) {
     if (CORE_SHARE > 0 && (s === 'BTC' || s === 'ETH')) continue;
     const q = snap.Q[s];
-    if (!q || !q.qual || q.alpha < ALPHA_MIN) continue;
+    if (!q || !q.qual || q.alpha < snap.m.minAlpha) continue;
     const ic = intel && intel.coins ? intel.coins[s] : null;
     if (ic && ic.deriv && ic.deriv.s != null && ic.deriv.s <= -35) {
       console.log(`[SKIP TRAP] ${s}: leverage trap detected on OKX derivatives (s=${ic.deriv.s})`);
       continue;
     }
     const full = Object.keys(AGENTS).filter(k => AGENTS[k](q));
-    candidates.push({ s, q, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
+    candidates.push({ s, q, ex: q.alpha < ALPHA_MIN, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
   }
+  candidates.sort((a, b) => a.ex - b.ex); // الإشارات الأساسية أولاً ثم الصغيرة
   const st4 = snap.m.st, plan = st4 > 0 ? STRONG : WEAK;
   console.log(`Qualifying 4h fast signals (${candidates.length}, strength ${st4}/2):`, candidates.slice(0, 6).map(x => `${x.s}(score=${(x.q.alpha * 1000).toFixed(1)},tbr=${(x.q.tbr6 * 100).toFixed(1)}%)`).join(', ') || 'none');
 
@@ -733,10 +707,12 @@ async function fetchIntel() {
       !(st.coolLoss[s] && now - st.coolLoss[s] < LOSS_COOL_H * 36e5)
     );
     // القوية تستخدم أيضاً كاش الجزء الأساسي الفاضي حتى نصف حصته، ومجموع كل شيء لا يتجاوز الميزانية
-    const fastCap = budgetBase * (st4 > 0 ? 1 - CORE_SHARE / 2 : 1 - CORE_SHARE), slotUsd = budgetBase * STRONG_SLOT * plan.size;
+    const fastCap = budgetBase * (st4 > 0 ? 1 - CORE_SHARE / 2 : 1 - CORE_SHARE);
 
-    for (const { s, q, by } of actionable) {
+    for (const { s, q, by, ex } of actionable) {
       if (Object.keys(st.pos).length >= MAX_POS) break;
+      if (ex && Object.values(st.pos).filter(p => p.st === 3).length >= EXTRA_MAX) continue;
+      const slotUsd = budgetBase * STRONG_SLOT * (ex ? EXTRA_SIZE : plan.size);
       const inst = instMap[s];
       if (!inst) { console.log(`[SKIP] ${s} not listed on Bybit Spot USDT`); continue; }
       const livePx = pxOf(s);
@@ -793,7 +769,7 @@ async function fetchIntel() {
         }
       } else wallet.usdtFree -= cost;
       st.pos[s] = {
-        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: st4, holdH: plan.holdH,
+        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: ex ? 3 : st4, holdH: plan.holdH,
         stop, sl0: Number(roundStep(stop, inst.tickSize)), beStop: livePx + q.atr4 * WEAK.beATR, tp1: split ? tp1 : 0, tp: split || !tp1 ? tp : tp1, by,
         orderId: ord1?.orderId || null, orderId2: ord2?.orderId || null
       };

@@ -12,9 +12,11 @@ const COINS = [
   'ALGO','HBAR','GRT','SUI','APT','ARB','OP','RENDER','FET','ICP','FIL','VET','STX','SEI'
 ];
 const START = 500, FEE = 0.001, SLIP = 0.0005, MAXPOS = 4, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v4): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد الحجم والهدف والمدة لكل الوكلاء والفريق.
+// قوة الإشارة (v5): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد الحجم والهدف والمدة لكل الوكلاء والفريق.
 // نفس الأرقام في index.html وtools/bybit-bot.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75;
+// v5: PERP_MIN حد علاوة العقود الدائمة للإشارة العادية. EXTRA_*: بالسوق القوي بعد تراجع (أقل من نصف العملات فوق EMA50) نقبل درجة 6 إلى 8 بحجم صغير وبحد أقصى 3 صفقات (st = 3)
+const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3;
 const STOP_ATR = 2.8, WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
 
 function loadCoreFile() {
@@ -133,6 +135,9 @@ function prep(H) {
   return P;
 }
 
+// قفزة علاوة Coinbase: الجزء الأساسي يدخل أول 10 أيام منها ولو كان السعر تحت المتوسط (الحساب في tools/core.js)
+// بلا بيانات علاوة أو بيانات أقدم من 3 أيام: لا دخول جديد، والمركز المفتوح بسببها يبقى حتى تنتهي أيامه العشرة
+const premBoost = (coreFile, t, held) => { const p = coreFile && coreFile.prem, age = p ? t - (p.day + 864e5) : 0; return p && age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.boost : !!held && t - held.t0 < 10 * 864e5; };
 function coreStatus(P, coreFile, s, t) {
   const dayClose = Math.floor((t + 36e5) / 864e5) * 864e5;
   const cm = P[s] && P[s].coreMap;
@@ -170,12 +175,15 @@ function snapshot4h(P, b4, coreFile) {
   }
   const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
   const b180 = ib != null && ib >= 180 ? Ab.c[ib] / Ab.c[ib - 180] - 1 : null; // صعود BTC خلال 30 يوماً
+  const pf = coreFile && coreFile.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null; // علاوة العقود الدائمة (قراءة فقط)
   const m = {
     n, r6: r6 / n, r12: r12 / n, r18: r18 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
     b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180,
-    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0)
+    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
   };
+  m.weakBlock = m.st === 0 && perp != null && perp < PERP_MIN; // سوق عادي والمتداولون يخرجون: لا نشتري
+  m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
   const volRankMap = {};
   volSyms.forEach((s, idx) => { volRankMap[s] = volSyms.length > 1 ? idx / (volSyms.length - 1) : 0.5; });
@@ -201,7 +209,7 @@ function snapshot4h(P, b4, coreFile) {
     if (vrLeader) alpha += 0.009;
     alpha += 0.003 * pz;
     const rankScore = (tbr6 - 0.5) * 2 + (m.bullBreadth - 0.5) * 0.5 - 0.3 * rv - 0.2 * resid24 + 0.05 * pz;
-    const qual = !idioDump && !wild && !crashBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
+    const qual = !idioDump && !wild && !crashBlock && !m.weakBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
     // ترتيب الفريق عند تعدد الفرص: الأبعد عن قمة 30 يوماً مع شراء فوري أعلى خلال 48 ساعة
     const tbr12 = A.hasTB && isFinite(A.tbr12[i]) ? A.tbr12[i] : 0.5;
     let hi30 = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi30 = Math.max(hi30, A.B[j].h);
@@ -394,22 +402,23 @@ function step(st, P, t, coreFile, intelFile) {
         if (T.pos[s] && !T.pos[s].core) continue;
         const cs = coreStatus(P, coreFile, s, t);
         if (!cs) continue;
-        if (!cs.on && T.pos[s] && T.pos[s].core) {
+        const cp = T.pos[s] && T.pos[s].core && !T.pos[s].stop ? T.pos[s] : null, hold = cs.on || premBoost(coreFile, t + 36e5, cp), coreStop = cs.on && cs.ma ? +(cs.ma * 0.99).toFixed(4) : 0; // دخول القفزة بلا وقف سعري: يخرج بعد 10 أيام
+        if (!hold && T.pos[s] && T.pos[s].core) {
           const p = T.pos[s], cur = px(s), net = p.q * cur * (1 - SLIP) * (1 - FEE), pnl = net - p.cost + (p.real || 0);
           const pct = +(pnl / (p.cost0 || p.cost) * 100).toFixed(2);
           T.cash += net;
-          T.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +cur.toFixed(6), pnl: +pnl.toFixed(2), pct, why: 'خروج أساسي (تحت متوسط 50ي)', by: ['trend'], stop: p.stop, tp: 0 });
+          T.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +cur.toFixed(6), pnl: +pnl.toFixed(2), pct, why: p.stop ? 'خروج أساسي (تحت متوسط 50ي)' : 'خروج أساسي (انتهت قفزة العلاوة)', by: ['trend'], stop: p.stop, tp: 0 });
           delete T.pos[s];
-        } else if (cs.on && !T.pos[s]) {
+        } else if (hold && !T.pos[s]) {
           const amt = Math.min(T.cash, eqCore * (TEAM.coreShare / 2));
           if (amt >= 15) {
             const e = px(s) * (1 + SLIP), qty = amt * (1 - FEE) / e;
             T.cash -= amt;
-            T.pos[s] = { q: qty, e, cost: amt, cost0: amt, t0: t, hi: e, atr: 0, stop: +(cs.ma * 0.99).toFixed(4), tp: 0, core: true, by: ['trend'] };
+            T.pos[s] = { q: qty, e, cost: amt, cost0: amt, t0: t, hi: e, atr: 0, stop: coreStop, tp: 0, core: true, by: ['trend'] };
           }
         } else if (T.pos[s] && T.pos[s].core) {
           const p = T.pos[s], cur = px(s), tgt = TEAM.coreShare / 2, gap = tgt - p.q * cur / eqCore;
-          if (cs.ma) p.stop = +(cs.ma * 0.99).toFixed(4);
+          if (cs.ma) p.stop = coreStop;
           // ضبط النصيب مرة يومياً إذا ابتعد 5 نقاط أو أكثر (مثلاً لأن صفقة قوية كانت تستخدم كاشه)
           if (isDailyClose && gap >= tgt / 5) {
             const amt = Math.min(T.cash, gap * eqCore);
@@ -434,16 +443,19 @@ function step(st, P, t, coreFile, intelFile) {
         if (T.coolLoss[s] && t - T.coolLoss[s] < TEAM.lossCoolH * 36e5) continue;
         if (isTrap(s)) continue;
         const q = snap.Q[s];
-        if (!q || !q.qual || q.alpha < ALPHA_MIN) continue;
+        if (!q || !q.qual || q.alpha < snap.m.minAlpha) continue;
         const full = Object.keys(AGENTS).filter(k => AGENTS[k].entry(q));
-        qual.push({ s, q, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
+        qual.push({ s, q, ex: q.alpha < ALPHA_MIN, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
       }
+      qual.sort((a, b) => a.ex - b.ex); // الإشارات الأساسية أولاً ثم الصغيرة
       let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
-      let fastOpen = 0, fastUsed = 0;
-      for (const s in T.pos) if (!T.pos[s].core) { fastOpen++; fastUsed += T.pos[s].cost; }
-      const st = snap.m.st, slot = eq * TEAM.slot * planOf(st).size, fastCap = eq * (st > 0 ? TEAM.strongCap : 1 - TEAM.coreShare);
-      for (const { s, q, by } of qual) {
+      let fastOpen = 0, fastUsed = 0, extraOpen = 0;
+      for (const s in T.pos) if (!T.pos[s].core) { fastOpen++; fastUsed += T.pos[s].cost; if (T.pos[s].st === 3) extraOpen++; }
+      const st = snap.m.st, fastCap = eq * (st > 0 ? TEAM.strongCap : 1 - TEAM.coreShare);
+      for (const { s, q, by, ex } of qual) {
         if (fastOpen >= TEAM.maxPos) break;
+        if (ex && extraOpen >= EXTRA_MAX) continue;
+        const slot = eq * TEAM.slot * (ex ? EXTRA_SIZE : planOf(st).size);
         const e = px(s) * (1 + SLIP);
         if (q.atr4 * STOP_ATR / e < 0.006) continue;
         const amt = Math.min(T.cash, Math.max(0, fastCap - fastUsed), slot);
@@ -451,7 +463,8 @@ function step(st, P, t, coreFile, intelFile) {
         T.cash -= amt;
         fastOpen++;
         fastUsed += amt;
-        T.pos[s] = { ...openPos(e, amt, q.atr4, st, t), by };
+        if (ex) extraOpen++;
+        T.pos[s] = { ...openPos(e, amt, q.atr4, ex ? 3 : st, t), by };
       }
     }
     let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
@@ -550,6 +563,7 @@ else (async () => {
   st.team.eq = st.team.eq.slice(-1500);
   st.upd = Date.now();
   if (!st.v4) st.v4 = st.t; // بداية العمل بقواعد القوة
+  if (!st.v5) st.v5 = st.t; // بداية العمل بقواعد v5
   st.summary = summary(st);
   st.agentInfo = Object.fromEntries(Object.entries(AGENTS).map(([k, v]) => [k, { name: v.name, desc: v.desc }]));
   console.log(`processed ${n} candles`);
