@@ -1874,7 +1874,7 @@ function recHistCard(){const R=REC_HIST,O=R.old,sg=v=>[sgn(v),v>0?'up':'dn'];ret
     h('li',null,'الصفقة القوية ربع رأس المال، فضربة وقف واحدة تنزل الحساب نحو 1.5% إلى 3%. في 2019-2021 وصل أعمق تراجع '+R.dd8y+'% بدل '+O.dd8y+'%، وكانت 2021 و2026 أضعف قليلاً من القواعد السابقة.'),
     h('li',null,'الجزء الأساسي: '+R.core.win+'% فقط من صفقاته ربحت منذ 2022، لكن الرابحة أكبر بكثير من الخاسرة.'),
     h('li',null,'الأرقام تفترض دخول كل إشارة في وقتها. لو تفتح الموقع مرتين في اليوم فقط، فالتقدير العادل منذ 2022 نحو 34% سنوياً بعد إبقاء الإشارة القوية '+LATE_H+' ساعة، بدل 27% حين كانت تختفي بعد 4 ساعات. وعلى 239 عملة أخرى 31% بدل 27%. وأقصى تراجع أعلى بنحو 1 إلى 3 نقاط.'),
-    h('li',null,'كلما دخلت أبكر كان أفضل: متوسط الإشارة القوية المتأخرة 8 إلى 12 ساعة نحو +0.9%، وعلى العملات الأخرى قريب من الصفر.')),
+    h('li',null,'كلما دخلت أبكر كان أفضل: متوسط الإشارة القوية المتأخرة 8 إلى 12 ساعة نحو +0.9%، وعلى العملات الأخرى قريب من الصفر. وفتح الموقع مباشرة بعد إغلاق الشمعة أفضل بنحو نقطة إلى نقطتين سنوياً من فتحه بعدها بساعة إلى ثلاث.')),
   h('p',{class:'muted small',style:'margin:8px 0 0'},'* من 15 آذار 2019 (tools/backtest/plan.js). محاكاة برسوم 0.1% وانزلاق 0.05% لكل طرف، وليست ضماناً. آخر تحديث '+R.upd+'.'))}
 function coreCard(B){
   const LM=limits();if(!(LM.core>0))return null;const dt=t=>t?new Date(t).toLocaleDateString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'UTC'}):'';
@@ -1932,7 +1932,7 @@ function renderRecs(){
   const fg=NW.fng;
   kids.push(h('div',{class:'card'},
     h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},h('h2',null,'التوصيات: ماذا تفعل الآن'),h('span',{class:'muted small'},'قواعد v5 على إغلاق 4 ساعات · '+fmtT(Date.now(),36e5).slice(-5))),
-    h('p',{class:'muted small',style:'margin:6px 0 10px'},'28 عملة فورية (Spot) تُفحص عند كل إغلاق 4 ساعات. الخطة جزآن: جزء أساسي BTC وETH بمتوسط 50 يوماً أو قفزة علاوة Coinbase، وصفقات سريعة مبلغها وهدفها ومدتها حسب قوة السوق. الإشارة القوية تبقى ظاهرة '+LATE_H+' ساعة ما دام سعرها مناسباً، فيكفي فتح الموقع مرتين في اليوم.'),
+    h('p',{class:'muted small',style:'margin:6px 0 10px'},'28 عملة فورية (Spot) تُفحص عند كل إغلاق 4 ساعات. الخطة جزآن: جزء أساسي BTC وETH بمتوسط 50 يوماً أو قفزة علاوة Coinbase، وصفقات سريعة مبلغها وهدفها ومدتها حسب قوة السوق. الإشارة القوية تبقى ظاهرة '+LATE_H+' ساعة ما دام سعرها مناسباً، فيكفي فتح الموقع مرتين في اليوم. الأفضل بعد إغلاق الشمعة مباشرة، والإغلاق القادم '+new Date((Math.floor(Date.now()/144e5)+1)*144e5).toLocaleTimeString('ar-EG-u-nu-latn',{hour:'numeric',minute:'2-digit'})+' بتوقيتك.'),
     h('div',{class:'tiles'},
       h('div',{class:'tile u'},h('small',null,'نقدك المتاح'),h('b',{class:'mono'},B.hyp?'—':'$'+fn(B.cash,0)),h('span',{class:'st muted'},B.hyp?'سجّل نقدك في محفظتي':'للصفقات السريعة $'+fn(B.budget,0))),
       h('div',{class:'tile'},h('small',null,'فرص شراء'),h('b',{class:'mono'},B.buys.length),h('span',{class:'st muted'},'مرتبة حسب الأولوية')),
