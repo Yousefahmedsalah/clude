@@ -33,6 +33,8 @@ const COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, 
 // قوة الإشارة (v5). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3; // st = 3 للصفقة الصغيرة الإضافية
+// GitHub لا يشغّل البوت كل ساعة فعلياً، فقد تفوته شمعة. الإشارة القوية من شمعة فاتته تبقى صالحة 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2% (نفس قاعدة الموقع)
+const LATE_H = 12, DRIFT_MAX = 0.022;
 const WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
 const STRONG_SLOT = Math.min(0.25, 0.5 * (1 - CORE_SHARE)); // حصة الصفقة القوية من الميزانية
 const minUsd = inst => Math.max(6, inst.minOrderAmt * 1.1);
@@ -269,7 +271,8 @@ function snapshot4h(P, b4, coreData) {
   let pz = 0;
   if (coreData && coreData.prem && isFinite(coreData.prem.z)) {
     const age = (b4 + 144e5) - (coreData.prem.day + 864e5);
-    if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreData.prem.z));
+    if (age < 0 && age >= -864e5 && coreData.prem.z1 != null) pz = Math.max(-1.5, Math.min(1.5, +coreData.prem.z1)); // شمعة من اليوم السابق
+    else if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreData.prem.z));
   }
   const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
   const b180 = ib != null && ib >= 180 ? Ab.c[ib] / Ab.c[ib - 180] - 1 : null; // صعود BTC خلال 30 يوماً
@@ -683,7 +686,7 @@ async function fetchIntel() {
 
   // 6) فحص فرص الشراء السريعة الجديدة (فقط عند إغلاق شمعة 4 ساعات جديدة)
   const isNew4h = latest4h > st.last4h;
-  const candidates = [];
+  const candidates = [], pastSnap = {};
   for (const s of snap.order) {
     if (CORE_SHARE > 0 && (s === 'BTC' || s === 'ETH')) continue;
     const q = snap.Q[s];
@@ -696,8 +699,26 @@ async function fetchIntel() {
     const full = Object.keys(AGENTS).filter(k => AGENTS[k](q));
     candidates.push({ s, q, ex: q.alpha < ALPHA_MIN, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
   }
-  candidates.sort((a, b) => a.ex - b.ex); // الإشارات الأساسية أولاً ثم الصغيرة
-  const st4 = snap.m.st, plan = st4 > 0 ? STRONG : WEAK;
+  // الإشارات القوية من الشمعات التي فاتت البوت منذ آخر تشغيل
+  if (isNew4h) for (const s of snap.order) {
+    if (CORE_SHARE > 0 && (s === 'BTC' || s === 'ETH')) continue;
+    if (candidates.some(x => x.s === s)) continue;
+    const ic = intel && intel.coins ? intel.coins[s] : null;
+    if (ic && ic.deriv && ic.deriv.s != null && ic.deriv.s <= -35) continue;
+    for (const back of [1, 2]) {
+      const b4 = latest4h - back * 144e5, age = (now - (b4 + 144e5)) / 36e5;
+      if (b4 <= (st.last4h || 0) || age >= LATE_H) break;
+      const sn = pastSnap[back] || (pastSnap[back] = snapshot4h(P, b4, coreData)), q = sn && sn.Q[s];
+      if (!q || !q.qual || q.alpha < sn.m.minAlpha) continue;
+      const lo = q.c4 - q.atr4 * STOP_ATR, hi = q.c4 + q.atr4 * STRONG.tpATR, px = pxOf(s);
+      const alive = px > lo + 0.3 * q.atr4 && px < hi && px / q.c4 - 1 <= DRIFT_MAX && !P[s].K.some(k => k[0] >= b4 + 144e5 && (k[3] <= lo || k[2] >= hi));
+      if (sn.m.st > 0 && alive) candidates.push({ s, q, ex: q.alpha < ALPHA_MIN, by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
+      break;
+    }
+  }
+  const tier = x => (x.ex ? 2 : 0) + (x.late ? 1 : 0);
+  candidates.sort((a, b) => tier(a) - tier(b) || (a.late ? b.q.pri - a.q.pri : 0)); // الجديدة ثم المتأخرة، والصغيرة آخراً
+  const st4 = snap.m.st;
   console.log(`Qualifying 4h fast signals (${candidates.length}, strength ${st4}/2):`, candidates.slice(0, 6).map(x => `${x.s}(score=${(x.q.alpha * 1000).toFixed(1)},tbr=${(x.q.tbr6 * 100).toFixed(1)}%)`).join(', ') || 'none');
 
   if (isNew4h && !st.killed) {
@@ -706,10 +727,12 @@ async function fetchIntel() {
       !(st.cool[s] && now - st.cool[s] < COOLDOWN_H * 36e5) &&
       !(st.coolLoss[s] && now - st.coolLoss[s] < LOSS_COOL_H * 36e5)
     );
-    // القوية تستخدم أيضاً كاش الجزء الأساسي الفاضي حتى نصف حصته، ومجموع كل شيء لا يتجاوز الميزانية
-    const fastCap = budgetBase * (st4 > 0 ? 1 - CORE_SHARE / 2 : 1 - CORE_SHARE);
-
-    for (const { s, q, by, ex } of actionable) {
+    let freshFull = false;
+    for (const { s, q, by, ex, late, st: lateSt, age } of actionable) {
+      if (!late && freshFull) continue;
+      const sig = late ? lateSt : st4, plan = sig > 0 ? STRONG : WEAK;
+      // القوية تستخدم أيضاً كاش الجزء الأساسي الفاضي حتى نصف حصته، ومجموع كل شيء لا يتجاوز الميزانية
+      const fastCap = budgetBase * (sig > 0 ? 1 - CORE_SHARE / 2 : 1 - CORE_SHARE);
       if (Object.keys(st.pos).length >= MAX_POS) break;
       if (ex && Object.values(st.pos).filter(p => p.st === 3).length >= EXTRA_MAX) continue;
       const slotUsd = budgetBase * STRONG_SLOT * (ex ? EXTRA_SIZE : plan.size);
@@ -717,7 +740,7 @@ async function fetchIntel() {
       if (!inst) { console.log(`[SKIP] ${s} not listed on Bybit Spot USDT`); continue; }
       const livePx = pxOf(s);
       if (!(livePx > 0)) continue;
-      if (livePx / q.c4 - 1 > 0.022 || livePx / q.c4 - 1 < -0.025) {
+      if (!late && (livePx / q.c4 - 1 > DRIFT_MAX || livePx / q.c4 - 1 < -0.025)) {
         console.log(`[SKIP DRIFT] ${s} livePx=${livePx} vs c4=${q.c4}`);
         continue;
       }
@@ -725,9 +748,12 @@ async function fetchIntel() {
       const spend = Math.min(wallet.usdtFree * 0.995, fastCap - fastUsed(), roomUsd(), slotUsd);
       if (spend < Math.max(slotUsd * 0.5, minUsd(inst))) {
         console.log(`[SKIP CASH] ${s}: not enough free budget for a full position`);
-        break;
+        if (!late) freshFull = true;
+        continue;
       }
-      const stop = livePx - q.atr4 * STOP_ATR, tp1 = plan.tp1ATR ? livePx + q.atr4 * plan.tp1ATR : 0, tp = livePx + q.atr4 * (plan.tp1ATR ? plan.tp2ATR : plan.tpATR);
+      const p0 = late ? q.c4 : livePx; // المتأخرة: الوقف والهدف من سعر الإشارة كما في الموقع
+      if (late) console.log(`[LATE] ${s}: strong signal from ${age.toFixed(1)}h ago is still valid`);
+      const stop = p0 - q.atr4 * STOP_ATR, tp1 = plan.tp1ATR ? p0 + q.atr4 * plan.tp1ATR : 0, tp = p0 + q.atr4 * (plan.tp1ATR ? plan.tp2ATR : plan.tpATR);
       // العادية: أمران (نصف لكل هدف) على خوادم Bybit مباشرة. القوية: أمر واحد بهدف واحد. والوقف على المنصة في كل الحالات
       const canSplit = !!tp1 && spend >= 2 * minUsd(inst), base = LIVE && API_KEY ? heldOf(s) : 0;
       let cost = 0, ord1 = null, ord2 = null;
@@ -769,7 +795,7 @@ async function fetchIntel() {
         }
       } else wallet.usdtFree -= cost;
       st.pos[s] = {
-        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: ex ? 3 : st4, holdH: plan.holdH,
+        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: ex ? 3 : sig, holdH: plan.holdH - (late ? Math.floor(age) : 0),
         stop, sl0: Number(roundStep(stop, inst.tickSize)), beStop: livePx + q.atr4 * WEAK.beATR, tp1: split ? tp1 : 0, tp: split || !tp1 ? tp : tp1, by,
         orderId: ord1?.orderId || null, orderId2: ord2?.orderId || null
       };

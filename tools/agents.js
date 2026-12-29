@@ -171,7 +171,8 @@ function snapshot4h(P, b4, coreFile) {
   let pz = 0;
   if (coreFile && coreFile.prem && isFinite(coreFile.prem.z)) {
     const age = (b4 + 144e5) - (coreFile.prem.day + 864e5);
-    if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreFile.prem.z));
+    if (age < 0 && age >= -864e5 && coreFile.prem.z1 != null) pz = Math.max(-1.5, Math.min(1.5, +coreFile.prem.z1)); // شمعة من اليوم السابق (بعد تشغيل متأخر)
+    else if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreFile.prem.z));
   }
   const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
   const b180 = ib != null && ib >= 180 ? Ab.c[ib] / Ab.c[ib - 180] - 1 : null; // صعود BTC خلال 30 يوماً

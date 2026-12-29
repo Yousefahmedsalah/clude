@@ -1,0 +1,42 @@
+// اختبار «الإشارة القوية تبقى صالحة 12 ساعة» (LATE_H في index.html): شخص يفتح الموقع في ساعات محددة كل يوم (UTC) ولا يتابعه بينها.
+// قبل: الإشارة تختفي بعد 4 ساعات. بعد: القوية والقوية جداً والمساندة تبقى 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2%، ووقفها وهدفها من سعر الإشارة.
+// التشغيل:  for o in 0 1 2 3; do OFF=$o HIST=hist8y node tools/backtest/late.js & done; wait     (التقدير العادل = متوسط الأربعة)
+// الدخول بسعر ساعة فتح الموقع، ونفس الرسوم والانزلاق والمبالغ والحدود في plan.js. لو لمس الوقف والهدف في نفس الساعة نحسبه وقفاً.
+const {X,CORE,premium,market,dayIdx,strength,surge}=require('./plan.js');const H1=36e5,H4=144e5,DAY=864e5,STOP=2.8,UP=.022,DOWN=.025,LATE_H=12,COST=.0015;
+const WEAK={part:.5,t1:2,t2:3.1,be:.3,h:72,slot:.0825,cap:.5},STRONG={t1:3.5,t2:3.5,h:96,slot:.25,cap:.75},EXTRA={...STRONG,slot:.0825};
+const SCHED={'7 و19':[7,19],'9 و21':[9,21],'5 و17':[5,17],'8 و14 و22':[8,14,22],'مرة عند 18':[18]};
+const net=(x,e)=>.999*x*.9995*.999/(e*1.0005),clip=x=>Math.max(-1.5,Math.min(1.5,x));
+// الإشارات المقبولة في شمعة واحدة، بنفس شروط الموقع
+function signals(m){const st=strength(m);if((m.vt>1.6&&m.bullBreadth<.55)||(!st&&m.perp!=null&&m.perp<-1.5))return [];const min=st&&m.b50<.5?.006:.008;
+  return m.a.filter(f=>f.s!=='BTC'&&f.s!=='ETH'&&f.bull&&!f.idio&&f.rsi<76&&f.rank<.67&&f.tbr6>=.495&&f.alpha+.003*clip(m.z)>=min).map(f=>{const ex=f.alpha+.003*clip(m.z)<.008;return {f,st,ex,P:ex?EXTRA:st?STRONG:WEAK,rk:-f.dh+4*(f.tbr12-.5)-(ex?100:0),end:m.t+H4}})}
+// نتيجة صفقة دخلت في الساعة j0 بسعر en، ومستوياتها من base (سعر الإشارة للمتأخرة، وسعر الدخول للجديدة)
+function result(A,g,j0,en,base,hold){const {P,f}=g,t1=base+P.t1*f.atr,t2=base+P.t2*f.atr;let stop=base-STOP*f.atr,left=1,got=0,hit=false;
+  for(let j=j0;j<A.n;j++){if(A.l[j]<=stop)return {r:got+left*net(Math.min(stop,A.o[j]),en)-1,tx:A.t0+(j+1)*H1};
+    if(P.part&&!hit&&A.h[j]>=t1){got+=P.part*net(Math.max(t1,A.o[j]),en);left-=P.part;hit=true;stop=Math.max(stop,base+P.be*f.atr)}
+    if((hit||!P.part)&&A.h[j]>=t2)return {r:got+left*net(Math.max(t2,A.o[j]),en)-1,tx:A.t0+(j+1)*H1};
+    if(j-j0+1>=hold)return {r:got+left*net(A.c[j],en)-1,tx:A.t0+(j+1)*H1}}return null}
+function sim(M,z,hours,lateH,from,to){const SG=surge(z),a=Date.parse(from),b=Date.parse(to),sig=M.map(m=>m?{end:m.t+H4,g:signals(m)}:null),pos={},cool={},q={BTC:0,ETH:0},fast=[],rs=[];let cash=1,last=1,pk=1,dd=0,k=0,late=0;
+  const px=(s,t)=>{const A=X[s];return A.c[Math.max(0,Math.min(Math.round((t-A.t0)/H1)-1,A.n-1))]};
+  for(let t=a;t<b&&t<=X.BTC.t0+X.BTC.n*H1;t+=H1){while(k+1<sig.length&&(!sig[k+1]||sig[k+1].end<=t))k++;
+    for(const s in pos)if(pos[s].tx<=t){const p=pos[s];cash+=p.amt*(1+p.r);fast.push(p.r*100);cool[s]=t+(p.r<-.015?24:8)*H1;delete pos[s]}
+    const day=t%DAY===0,open=hours.includes(t%DAY/H1);if(!day&&!open)continue;
+    const eq=()=>{let e=cash;for(const s in pos)e+=pos[s].amt*px(s,t)/pos[s].en;for(const s in q)e+=q[s]*px(s,t);return e};
+    if(open){let e=eq();
+      for(const s of ['BTC','ETH']){const i=dayIdx(CORE[s],Math.floor(t/DAY)*DAY-DAY);if(i<51||i>=CORE[s].T.length)continue;const p=px(s,t),g=CORE[s].on[i]||SG[dayIdx(CORE.BTC,CORE[s].T[i])]?.25:0,w=q[s]*p/e;if(Math.abs(g-w)<.05&&!(!g&&w>0))continue;
+        if(g>w){const d=Math.min((g-w)*e,cash);if(d<.02*e)continue;cash-=d;q[s]+=d*(1-COST)/p}else{const x=g?Math.min(q[s],(w-g)*e/p):q[s];q[s]-=x;cash+=x*p*(1-COST)}}
+      e=eq();const list=[],seen=new Set();
+      for(let i=k;i>=0;i--){if(!sig[i])continue;const age=(t-sig[i].end)/H1;if(age>=Math.max(4,lateH))break;
+        for(const g of sig[i].g){const f=g.f,A=X[f.s];if(seen.has(f.s))continue;seen.add(f.s);if(age>=4&&(!g.st||age>=lateH))continue;const j=Math.round((t-A.t0)/H1),j1=Math.round((g.end-A.t0)/H1);if(j>=A.n)continue;
+          let dead=false;for(let x=j1;x<j;x++)if(A.l[x]<=f.c-STOP*f.atr||A.h[x]>=f.c+g.P.t1*f.atr)dead=true;const en=age?A.o[j]:f.c,dr=en/f.c-1;if(dead||dr>UP||(dr<-DOWN&&(lateH<=4||!g.st)))continue;
+          list.push({...g,j,en,old:age>=4,age})}}
+      list.sort((x,y)=>(x.ex-y.ex)||(x.old-y.old)||y.rk-x.rk);
+      for(const g of list){const s=g.f.s,P=Object.values(pos);if(P.length>=5)break;if(pos[s]||cool[s]>t||(g.ex&&P.filter(p=>p.ex).length>=3))continue;const used=P.reduce((x,p)=>x+p.amt,0),amt=Math.min(cash,Math.max(0,e*g.P.cap-used),e*g.P.slot);if(amt<e*g.P.slot*.5)continue;
+        const R=result(X[s],g,g.j,g.en,g.old?g.f.c:g.en,g.P.h-(g.old?Math.floor(g.age):0));if(!R)continue;cash-=amt;pos[s]={amt,...R,en:g.en,ex:g.ex};if(g.old)late++}}
+    if(day){const e=eq();pk=Math.max(pk,e);dd=Math.max(dd,1-e/pk);rs.push(e/last-1);last=e}}
+  const n=rs.length;return {cagr:(last**(365.25/n)-1)*100,dd:dd*100,n:fast.length,late,win:fast.filter(x=>x>0).length/fast.length*100,avg:fast.reduce((x,y)=>x+y,0)/fast.length}}
+module.exports={sim,signals,SCHED};
+if(require.main===module)(async()=>{const z=await premium(),M=market(z),s=r=>`${r.cagr.toFixed(1)}% سنوياً · تراجع ${r.dd.toFixed(0)}% · ${r.n} صفقة (${r.late} متأخرة) · ربح ${r.win.toFixed(0)}% · متوسط ${r.avg.toFixed(2)}%`,out={};
+  for(const w of [['2019-03-15','2022-01-01'],['2022-01-01','2027-01-01']]){console.log('\n'+w.join(' → ')+' · إزاحة '+(process.env.OFF||0));const T=[0,0];
+    for(const n in SCHED){const A=sim(M,z,SCHED[n],4,...w),B=sim(M,z,SCHED[n],LATE_H,...w);T[0]+=A.cagr/5;T[1]+=B.cagr/5;console.log(n.padEnd(12),'\n   قبل:',s(A),'\n   بعد:',s(B));out[w[0]+n]=[A,B]}
+    console.log('المتوسط:',T.map(x=>x.toFixed(1)+'%').join(' → '))}
+  if(process.env.OUT)require('fs').writeFileSync(process.env.OUT,JSON.stringify(out))})();

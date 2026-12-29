@@ -10,9 +10,9 @@ async function premium(dBTC,now,today){
   const T1=now/1e3|0,cb=(await get(`https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?granularity=ONE_DAY&start=${T1-299*86400}&end=${T1}`)).candles;
   const m=new Map(cb.map(c=>[+c.start*1e3,+c.close])),a=dBTC.filter(x=>m.has(x[0])),p=a.map(x=>(m.get(x[0])/x[1]-1)*1e4),s=p.map((_,i)=>i<6?NaN:avg(p.slice(i-6,i+1)));
   if(a.length<67||today-a[a.length-1][0]>3*DAY)return null;
-  let on=false,n=0,since=null,ended=null,z=0;
-  for(let i=66;i<a.length;i++){const w=s.slice(i-59,i+1),mu=avg(w),sd=Math.sqrt(avg(w.map(y=>(y-mu)**2)))||1,was=on;z=(s[i]-mu)/sd;if(z>=SURGE_ON)on=true;else if(z<=SURGE_OFF)on=false;const b0=was&&n<=SURGE_DAYS;n=on?n+1:0;if(on&&!was)since=a[i][0]+DAY;if(b0&&!(on&&n<=SURGE_DAYS))ended=a[i][0]+DAY}
-  return {z:+z.toFixed(3),bps:+s[s.length-1].toFixed(2),day:a[a.length-1][0],on,since:on?since:null,days:n,boost:on&&n<=SURGE_DAYS,until:on?since+SURGE_DAYS*DAY:null,ended}}
+  let on=false,n=0,since=null,ended=null,z=0,z1=null;
+  for(let i=66;i<a.length;i++){const w=s.slice(i-59,i+1),mu=avg(w),sd=Math.sqrt(avg(w.map(y=>(y-mu)**2)))||1,was=on;z1=i>66?z:null;z=(s[i]-mu)/sd;if(z>=SURGE_ON)on=true;else if(z<=SURGE_OFF)on=false;const b0=was&&n<=SURGE_DAYS;n=on?n+1:0;if(on&&!was)since=a[i][0]+DAY;if(b0&&!(on&&n<=SURGE_DAYS))ended=a[i][0]+DAY}
+  return {z:+z.toFixed(3),z1:z1==null?null:+z1.toFixed(3),bps:+s[s.length-1].toFixed(2),day:a[a.length-1][0],on,since:on?since:null,days:n,boost:on&&n<=SURGE_DAYS,until:on?since+SURGE_DAYS*DAY:null,ended}}
 // علاوة العقود الدائمة عن السعر الفوري (OKX): لكل عملة متوسط آخر 24 ساعة ناقص متوسط 7 أيام بنقطة الأساس، ثم وسيط العملات. هبوطها يعني أن المتداولين يخرجون
 async function perp(now){
   const last=Math.floor(now/H4)*H4-H4,d=[];

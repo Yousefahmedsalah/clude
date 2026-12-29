@@ -721,8 +721,8 @@ function renderCandles(){
     h('dl',{class:'kv'},h('dt',null,'النقاط'),h('dd',null,h('span',{class:'mono'},(R.score>0?'+':'')+R.score.toFixed(0)+' / 100')),
       h('dt',null,'توافق المؤشرات'),h('dd',null,Math.round(R.agree*100)+'%'),
       h('dt',null,'التذبذب (ATR)'),h('dd',null,h('span',{class:'mono'},fn(R.atr/c.c*100,2)+'%'))));
-  if(R.dir>0){try{const o=mkCand(S.sym,(S.pf.holds.some(x=>x.sym===S.sym)?pfAnalyze().rows.find(r=>r.p.sym===S.sym):null)),F=o?buyGate(o):[];
-    rc.append(F.length?h('div',{class:'note',style:'margin-top:10px'},h('b',null,'ليست ضمن ★ توصيات الشراء الآن'),h('div',{class:'small muted',style:'margin:4px 0'},'هذه توصية فنية على الإطار الحالي فقط. صفحة التوصيات أشد: تطلب تأكيداً من الاتجاه اليومي والشارت وعدم مطاردة الصعود. الأسباب:'),h('ul',{style:'margin:0;padding-inline-start:20px'},...F.map(t=>h('li',{class:'small'},t)))):h('div',{class:'note',style:'margin-top:10px'},'✓ مكتملة شروط ★ توصيات: تظهر هناك مع المبلغ والوقف والأهداف.'))}catch(e){}}
+  if(R.dir>0){try{const o0=mkCand(S.sym,(S.pf.holds.some(x=>x.sym===S.sym)?pfAnalyze().rows.find(r=>r.p.sym===S.sym):null)),o=o0&&withLate(o0),F=o?buyGate(o):[];
+    rc.append(F.length?h('div',{class:'note',style:'margin-top:10px'},h('b',null,'ليست ضمن ★ توصيات الشراء الآن'),h('div',{class:'small muted',style:'margin:4px 0'},'هذه توصية فنية على الإطار الحالي فقط. صفحة التوصيات أشد: تطلب تأكيداً من الاتجاه اليومي والشارت وعدم مطاردة الصعود. الأسباب:'),h('ul',{style:'margin:0;padding-inline-start:20px'},...F.map(t=>h('li',{class:'small'},t)))):h('div',{class:'note',style:'margin-top:10px'},'✓ مكتملة شروط ★ توصيات'+(o&&o.late?' (إشارة قوية من '+hrsAr(Math.floor(o.Q.age))+' ولسا صالحة)':'')+': تظهر هناك مع المبلغ والوقف والأهداف.'))}catch(e){}}
   rc.append(h('div',{class:'hr'}));
   if(R.plan){const P=R.plan,rr=x=>Math.abs(x-P.entry)/P.r;
     rc.append(h('h3',null,'خطة شراء مقترحة'),
@@ -1522,6 +1522,8 @@ const BTC30_MIN=.10,PREM_MIN=.75,WEAK_SLOT=.33,STR_AR=['عادية','قوية','
 const EXITS=[{t1:2,t2:3.1,be:.3,h:72},{t1:3.5,h:96},{t1:3.5,h:96},{t1:3.5,h:96}];
 /* v5: PERP_MIN: السوق العادي لا نشتري فيه إذا هبطت علاوة العقود الدائمة عن معتادها بأكثر من 1.5 نقطة أساس (المتداولون يخرجون). EXTRA_*: بالسوق القوي بعد تراجع (أقل من نصف العملات فوق EMA50) نقبل أيضاً درجة 6 إلى 8 كإشارة «مساندة» صغيرة، بحد أقصى 3 */
 const PERP_MIN=-1.5,EXTRA_MIN=.006,EXTRA_B50=.5,EXTRA_MAX=3;
+/* LATE_H: الإشارة القوية تبقى صالحة 12 ساعة بعد إغلاق شمعتها (كانت تختفي بعد 4)، ما دام السعر لم يلمس وقفها ولا هدفها ولم يرتفع أكثر من DRIFT_MAX. وقفها وهدفها من سعر الإشارة. نفس القاعدة في tools/bybit-bot.js. الاختبار: tools/backtest/late.js */
+const LATE_H=12,hrsAr=n=>n<=1?'ساعة':n===2?'ساعتين':n<=10?n+' ساعات':n+' ساعة';
 /* سجل الخطة من tools/backtest/plan.js (28 عملة، برسوم وانزلاق). n/win/avg/pf للصفقات السريعة منذ 2022، وst نفسها حسب القوة (عادية، قوية، قوية جداً، مساندة)، وold لقواعد v4. rows: السنة، صفقات، ربحت %، عائد v4، عائد v5. حدّثه عند أي تغيير في الشروط */
 const REC_HIST={"upd":"2026-12-28","n":547,"win":62.7,"avg":1.63,"pf":1.74,"cagr":54,"dd":24,"cagr8y":77,"dd8y":36,"st":[{"n":316,"win":62,"avg":1.15},{"n":111,"win":60.4,"avg":2.37},{"n":54,"win":64.8,"avg":2.94},{"n":66,"win":68.2,"avg":1.64}],"st8y":[{"n":396,"win":59.1,"avg":0.57},{"n":200,"win":58.5,"avg":2.33},{"n":92,"win":60.9,"avg":2.84},{"n":88,"win":62.5,"avg":1.04}],"old":{"n":559,"win":60.3,"avg":1.43,"pf":1.61,"cagr":46,"dd":25,"cagr8y":69,"dd8y":39},"core":{"n":66,"win":42,"avg":5.9},"rows":[["2019*",57,54.4,20.8,23.7],["2020",64,60.9,151.5,189],["2021",104,45.2,188.8,182.2],["2022",103,64.1,-2.1,4],["2023",87,70.1,132,135.6],["2024",92,50,38.3,45.4],["2025",134,64.9,52.3,77.4],["2026",135,63,40.3,37]]};
 const QM_CACHE={sig:'',m:null,bySym:new Map()};
@@ -1547,11 +1549,11 @@ function coreBase(sym){
 // inPx/outPx: الإغلاق اليومي القادم الذي يغيّر الحالة (المتوسط نفسه يتحرك مع الإغلاق الجديد)
 function mkCore(sym,on,since,day,c,ma,sum,oldest){const s49=sum-(oldest||ma);return {sym,on,since,day,c,ma,away:c/ma-1,inPx:1.01*s49/(50-1.01),outPx:.99*s49/(50-.99)}}
 /* علاوة Coinbase: فرق سعر BTC بين Coinbase وBinance مقارنة بمعتاده. موجبة = طلب أمريكي أقوى من المعتاد. غير متاحة أو قديمة = محايدة (0) */
-function premZ(){const p=COREC.d&&COREC.d.prem,m=QM_CACHE.m;if(!p||!m)return null;const age=m.t+144e5-(p.day+dayMs);return age>3*dayMs||age<-2*dayMs?null:p.z}
+function premZ(m=QM_CACHE.m){const p=COREC.d&&COREC.d.prem;if(!p||!m)return null;const age=m.t+144e5-(p.day+dayMs);if(age<0&&age>=-dayMs&&p.z1!=null)return p.z1;return age>3*dayMs||age<-2*dayMs?null:p.z}
 /* علاوة العقود الدائمة (OKX، قراءة فقط): وسيط العملات لمتوسط 24 ساعة ناقص متوسط 7 أيام. قديمة أكثر من 24 ساعة = محايدة */
-function perpNow(){const p=COREC.d&&COREC.d.perp,m=QM_CACHE.m;return p&&m&&isFinite(p.med)&&Math.abs(m.t-p.t)<=dayMs?+p.med:null}
+function perpNow(m=QM_CACHE.m){const p=COREC.d&&COREC.d.perp;return p&&m&&isFinite(p.med)&&Math.abs(m.t-p.t)<=dayMs?+p.med:null}
 /* قوة السوق الآن: صعود BTC خلال 30 يوماً (180 شمعة 4 ساعات مغلقة) وعلاوة Coinbase. لو البيانات ناقصة فالشرط غير متحقق */
-function strengthNow(){const m=quantMarket().m,b=m?m.b180:null,z=premZ(),bOk=b!=null&&b>=BTC30_MIN,zOk=z!=null&&z>=PREM_MIN,n=(bOk?1:0)+(zOk?1:0),pp=perpNow();return {n,b,z,bOk,zOk,pp,ppOk:pp==null||pp>=PERP_MIN,weakBlock:n===0&&pp!=null&&pp<PERP_MIN,minA:n>0&&m&&m.b50<EXTRA_B50?EXTRA_MIN:ALPHA_MIN}}
+function strengthNow(m=quantMarket().m){const b=m?m.b180:null,z=premZ(m),bOk=b!=null&&b>=BTC30_MIN,zOk=z!=null&&z>=PREM_MIN,n=(bOk?1:0)+(zOk?1:0),pp=perpNow(m);return {n,b,z,bOk,zOk,pp,ppOk:pp==null||pp>=PERP_MIN,weakBlock:n===0&&pp!=null&&pp<PERP_MIN,minA:n>0&&m&&m.b50<EXTRA_B50?EXTRA_MIN:ALPHA_MIN}}
 const strTxt=(v,k,d)=>v==null?'غير متاح':(v>0?'+':'')+(v*(k||1)).toFixed(d)+(k===100?'%':'');
 function recEvents(sym){const now=Date.now();return S.events.filter(e=>(e.asset==='ALL'||e.asset===sym)).map(e=>{const age=(now-(e.t||evMs(e)))/dayMs;return {e,age,w:Math.abs(+e.dir)*(+e.str)*Math.pow(.5,Math.max(0,age)/5)}}).filter(x=>x.age>=-.5&&x.age<=5&&+x.e.dir!==0).sort((a,b)=>b.w-a.w).slice(0,2).map(x=>x.e)}
 function closed4hSeries(sym){
@@ -1567,6 +1569,7 @@ function closed4hSeries(sym){
   const tbr=agg.map(x=>x.tb!=null&&x.v>0?x.tb/x.v:0.5);
   const gk=agg.map(x=>{const hl=Math.log((x.h||1)/(x.l||1)),co=Math.log((x.c||1)/(x.o||1));return Math.max(0,.5*hl*hl-(2*Math.log(2)-1)*co*co)});
   return {C:agg,n,c,v,lr,hasTB,tbr,tbr6:sma(tbr,6),tbr12:sma(tbr,12),e50:ema(c,50),vma20:sma(v,20),rsi14:rsi(c,14),atr14:atrF(agg,14),gk6:sma(gk,6),gk30:sma(gk,30)}}
+const barAt=(A,T)=>{let i=A.n-1;while(i>=0&&A.C[i].t>T)i--;return i}; // آخر شمعة عند الوقت T أو قبله
 function quantMarket(){
   const keys=Object.keys(S.data);
   let sig=keys.length+'';
@@ -1575,9 +1578,14 @@ function quantMarket(){
   QM_CACHE.bySym.clear();
   const series={};let maxT=0;
   for(const k of keys){const A=closed4hSeries(k);if(A){series[k]=A;const tLast=A.C[A.n-1].t;if(tLast>maxT)maxT=tLast}}
+  for(const k in series)QM_CACHE.bySym.set(k,series[k]);
+  Object.assign(QM_CACHE,qmCalc(series,maxT),{sig,old:[]});return QM_CACHE}
+// السوق قبل شمعة أو شمعتين (back): نفس الحساب على شموع كانت مغلقة وقتها فقط
+function quantBack(back){const Q=quantMarket();return !back||!Q.m?Q:Q.old[back]||(Q.old[back]=qmCalc(Object.fromEntries(Q.bySym),Q.m.t-back*144e5))}
+function qmCalc(series,maxT){
   let n=0,r6=0,r12=0,r18=0,gk6=0,gk30=0,abv50=0,vrSum=0,bullN=0,tbrSum=0;
   for(const k in series){
-    const A=series[k],i=A.n-1;if(i<120||maxT-A.C[i].t>144e5)continue;
+    const A=series[k],i=barAt(A,maxT);if(i<120||maxT-A.C[i].t>144e5)continue;
     const ci=A.c[i];if(!isFinite(A.gk30[i])||!isFinite(A.e50[i]))continue;
     n++;r6+=ci/A.c[i-6]-1;r12+=ci/A.c[i-12]-1;r18+=ci/A.c[i-18]-1;
     gk6+=A.gk6[i];gk30+=A.gk30[i];if(ci>A.e50[i])abv50++;
@@ -1586,16 +1594,16 @@ function quantMarket(){
     vrSum+=(v4/21)/(4*(v1/24)||1e-9);
   }
   const vt=n>=5?Math.sqrt((gk6/n)/((gk30/n)||1e-9)):1,bullBreadth=n>=5?bullN/n:.5;
-  const bA=series.BTC,bi=bA?bA.n-1:-1,b0=bi>=180&&maxT-bA.C[bi].t<=144e5?bA.C.find(x=>x.t===bA.C[bi].t-180*144e5):null,b180=b0?bA.c[bi]/b0.c-1:null;
+  const bA=series.BTC,bi=bA?barAt(bA,maxT):-1,b0=bi>=180&&maxT-bA.C[bi].t<=144e5?bA.C.find(x=>x.t===bA.C[bi].t-180*144e5):null,b180=b0?bA.c[bi]/b0.c-1:null;
   const m=n>=5?{n,r6:r6/n,r12:r12/n,r18:r18/n,vt,b50:abv50/n,vr:vrSum/n,bullBreadth,tbrMkt:tbrSum/n,crash:vt>1.6&&bullBreadth<.55,b180,t:maxT}:null;
-  for(const k in series)QM_CACHE.bySym.set(k,series[k]);
   // ترتيب التذبذب بين العملات (0 = الأهدأ، 1 = الأعنف): العامل الوحيد الذي ثبت اتجاهه في كل أنصاف السنوات 2022-2026
-  QM_CACHE.vr=new Map();{const a=Object.keys(series).filter(k=>{const A=series[k],i=A.n-1;return i>=120&&maxT-A.C[i].t<=144e5&&isFinite(A.gk30[i])}).sort((x,y)=>series[x].gk30[series[x].n-1]-series[y].gk30[series[y].n-1]);if(a.length>=5)a.forEach((k,j)=>QM_CACHE.vr.set(k,j/(a.length-1)))}
-  QM_CACHE.sig=sig;QM_CACHE.m=m;return QM_CACHE}
-function quantCoin(sym){
-  const QM=quantMarket(),m=QM.m,A=QM.bySym.get(sym),d=S.data[sym];
+  const vr=new Map(),g30=k=>series[k].gk30[barAt(series[k],maxT)];{const a=Object.keys(series).filter(k=>{const A=series[k],i=barAt(A,maxT);return i>=120&&maxT-A.C[i].t<=144e5&&isFinite(A.gk30[i])}).sort((x,y)=>g30(x)-g30(y));if(a.length>=5)a.forEach((k,j)=>vr.set(k,j/(a.length-1)))}
+  return {m,vr}}
+function quantCoin(sym,back=0){
+  const QM=quantBack(back),m=QM.m,A=QM_CACHE.bySym.get(sym),d=S.data[sym];
   if(!m||!A||!d||A.n<125)return null;
-  const i=A.n-1,b=A.C[i],bp=A.C[i-1],c4=b.c,atr4=A.atr14[i]||(c4*.02);
+  const i=back?barAt(A,m.t):A.n-1,b=A.C[i];if(back&&(i<120||b.t!==m.t))return null;
+  const bp=A.C[i-1],c4=b.c,atr4=A.atr14[i]||(c4*.02);
   const bullBar=c4>b.o,bos=c4>bp.h?1:0;
   const r6=c4/A.c[i-6]-1,r12=c4/A.c[i-12]-1,r18=c4/A.c[i-18]-1;
   const idioDump=(r18-m.r18)<-.07&&m.r18>-.02;
@@ -1609,17 +1617,20 @@ function quantCoin(sym){
   if(flushSetup)alpha+=.010;
   const vrLeader=!!(m.vr>1.08&&m.b50>=.55&&resid24>.02&&bos&&A.rsi14[i]>=50&&A.rsi14[i]<=68&&(!A.hasTB||flowAccel>=.005));
   if(vrLeader)alpha+=.009;
-  const pz=clamp(premZ()||0,-1.5,1.5),premAdj=.003*pz;alpha+=premAdj;
+  const pz=clamp(premZ(m)||0,-1.5,1.5),premAdj=.003*pz;alpha+=premAdj;
   const livePx=d.base[d.base.length-1].c,liveDrift=livePx/c4-1;
   const driftOk=liveDrift<=DRIFT_MAX&&liveDrift>=-.025;
   const volRank=QM.vr&&QM.vr.has(sym)?QM.vr.get(sym):.5,wild=volRank>=VOL_RANK_MAX,crashBlock=!!m.crash;
   // عند تعدد الفرص: الأبعد عن قمة 30 يوماً مع شراء فوري أعلى خلال 48 ساعة تأتي أولاً
   const tbr12=A.hasTB&&isFinite(A.tbr12[i])?A.tbr12[i]:.5;let hi30=0;for(let j=i;j>=0&&A.C[j].t>b.t-180*144e5;j--)hi30=Math.max(hi30,A.C[j].h);
-  const dh=c4/hi30-1,pri=-dh+4*(tbr12-.5),sn=strengthNow();
+  const dh=c4/hi30-1,pri=-dh+4*(tbr12-.5),sn=strengthNow(m);
   const extra=alpha<ALPHA_MIN&&alpha>=sn.minA,str=extra?3:sn.n;
   const mode=flushSetup?'ارتداد استنزاف سيولة جماعي':vrLeader?'قائد زخم في طور استمرارية':alpha>=ALPHA_MIN?'تفوق كمي نسبي + تذبذب داعم':extra?'شراء بعد تراجع داخل سوق قوي':'تحت عتبة الدخول';
   const rawOk=bullBar&&tbrOk&&!crashBlock&&!sn.weakBlock&&!idioDump&&!wild&&alpha>=sn.minA;
-  return {ok:rawOk&&driftOk,rawOk,alpha,premAdj,sn,str,minA:sn.minA,weakBlock:sn.weakBlock,pri,dh,tbr6,tbr12,tbrOk,crashBlock,volRank,wild,bullBar,idioDump,relVol,resid24,bos,flowAccel,hasTB:A.hasTB,tbr:A.tbr[i],coinVT,flushSetup,vrLeader,mode,c4,atr4,rsi4h:A.rsi14[i],r6,r12,r18,m,livePx,liveDrift,driftOk,t4:b.t}}
+  // منذ إغلاق شمعة الإشارة: كم ساعة مرت، وهل لمس السعر وقفها أو هدفها (من شموع الساعة)
+  const tEnd=b.t+144e5,age=(Date.now()-tEnd)/36e5,sp0=c4-STOP_ATR*atr4,tp0=c4+EXITS[str].t1*atr4;let touched=false;
+  for(let j=d.base.length-1;j>=0&&d.base[j].t>=tEnd;j--)if(d.base[j].l<=sp0||d.base[j].h>=tp0){touched=true;break}
+  return {ok:rawOk&&driftOk,rawOk,age,touched,alpha,premAdj,sn,str,minA:sn.minA,weakBlock:sn.weakBlock,pri,dh,tbr6,tbr12,tbrOk,crashBlock,volRank,wild,bullBar,idioDump,relVol,resid24,bos,flowAccel,hasTB:A.hasTB,tbr:A.tbr[i],coinVT,flushSetup,vrLeader,mode,c4,atr4,rsi4h:A.rsi14[i],r6,r12,r18,m,livePx,liveDrift,driftOk,t4:b.t}}
 const INTEL={d:null,busy:false,err:0};
 function loadIntel(cb){if(INTEL.d||INTEL.busy||INTEL.err>1)return;INTEL.busy=true;fetch('data/intel.json?'+Date.now()).then(r=>r.json()).then(j=>{INTEL.d=j;INTEL.busy=false;cb&&cb()}).catch(()=>{INTEL.err++;INTEL.busy=false})}
 function intelAdj(sym){
@@ -1641,11 +1652,11 @@ function intelBlock(sym){const D=INTEL.d,c=D&&D.coins&&D.coins[sym];if(!c)return
   if(ai)kids.push(h('div',{class:'note',style:'margin-top:8px'},h('b',null,'لجنة المحللين (AI): '+sg(ai.aiScore)),h('div',{class:'small'},ai.verdictAr),h('div',{class:'small muted'},'محفز: '+ai.catalystAr+' · خطر: '+ai.riskAr)));
   if(D.macro&&D.macro.btcDom!=null)kids.push(h('div',{class:'muted small',style:'margin-top:6px'},'السوق: هيمنة بيتكوين '+D.macro.btcDom.toFixed(1)+'% · '+(D.macro.rotation||'')+' · آخر تحديث '+new Date(D.ts).toLocaleString('ar-EG')));
   return h('div',{style:'margin-top:10px'},...kids)}
-function mkCand(sym,row){
+function mkCand(sym,row,back=0){
   const d=S.data[sym];if(!d||!d.base||d.base.length<160)return null;
   const opts=tfOptions(sym);const f=(opts.find(o=>o.f===4)||opts[0]).f;
   let K;try{K=readChart(sym,f)}catch(e){return null}
-  const R=K.R,NS=R.NS,WS=R.WS,c=K.c,Q=quantCoin(sym),IA=intelAdj(sym);
+  const R=K.R,NS=R.NS,WS=R.WS,c=K.c,Q=quantCoin(sym,back),IA=intelAdj(sym);
   const atr=Q&&Q.atr4>0?Q.atr4:K.atr;
   let conv;
   if(Q){
@@ -1667,6 +1678,13 @@ function mkCand(sym,row){
   const conf=Q?STR_AR[Q.str]:pos>=6?'عالية':pos>=4?'متوسطة':'منخفضة';
   return {sym,d,K,R,NS,WS,Q,IA,c,atr,conv,pos,tot:ev.length,conf,row:row||null,ev,f}}
 const weakTxt=s=>'السوق عادي وعلاوة العقود الدائمة هبطت '+Math.abs(s.pp).toFixed(1)+' نقطة أساس عن معتاد أسبوع (الحد '+Math.abs(PERP_MIN)+'): المتداولون يخرجون. إشارات كهذه خسرت بالمتوسط نحو 2% للصفقة، فنتجاوزها.';
+/* الإشارة القوية تبقى صالحة LATE_H ساعة: إن لم تعطِ آخر شمعة إشارة نبحث في الشمعتين قبلها (الأحدث أولاً). late=true يعني أن الوقف والهدف من سعر الإشارة */
+function withLate(o){
+  const live=q=>q.str>0&&q.age<LATE_H&&!q.touched&&q.liveDrift<=DRIFT_MAX&&(o.c-q.c4)/q.atr4>-STOP_ATR+.3;
+  if(!o.Q)return o;
+  if(o.Q.rawOk){if(o.Q.liveDrift<-.025&&live(o.Q))o.late=true;return o}
+  for(const back of [1,2]){const q=quantCoin(o.sym,back);if(!q||!q.rawOk||q.rsi4h>=76)continue;const n=live(q)?mkCand(o.sym,o.row,back):null;return n?Object.assign(n,{px:o.px,late:true}):o}
+  return o}
 function buyGate(o,LM){
   LM=LM||limits();const {K,Q,IA,c}=o,F=[];
   if(!o.row&&halOnly()&&!['sc','dis'].includes(halOf(o.sym)))F.push('العملة مخفية بفلتر «المباحة فقط» (يمكنك إيقافه من صفحة التوصيات).');
@@ -1681,7 +1699,7 @@ function buyGate(o,LM){
     if(Q.weakBlock)F.push(weakTxt(Q.sn));
     if(Q.wild)F.push('العملة ضمن الثلث الأكثر تذبذباً في السوق الآن (ترتيبها '+Math.round(Q.volRank*100)+' من 100). في اختبار 2019-2026 كانت هذه الفئة أضعف من العملات الأهدأ، فنتجاوزها.');
     if(Q.alpha<Q.minA)F.push('درجة الإشارة '+(Q.alpha*1000).toFixed(1)+' أقل من الحد الأدنى '+(Q.minA*1000).toFixed(0)+' (تجمع تذبذب السوق + القوة النسبية + كسر قمة 4س + تسارع الشراء الفوري + علاوة Coinbase).');
-    if(!Q.driftOk)F.push('السعر اللحظي ابتعد '+(Q.liveDrift*100).toFixed(1)+'% عن إغلاق شمعة الإشارة — لا نطارد السعر بعد انطلاقه.');
+    if(!o.late&&!Q.driftOk)F.push('السعر اللحظي ابتعد '+(Q.liveDrift*100).toFixed(1)+'% عن إغلاق شمعة الإشارة — لا نطارد السعر بعد انطلاقه.');
   }
   if(IA&&IA.trap)F.push('تحذير فخ تصفيات في العقود العامة: تكدس أفراد برافعة مالية وتمويل مرتفع بلا دعم شراء فوري.');
   if(Q&&Q.rsi4h>=76)F.push('RSI '+Q.rsi4h.toFixed(0)+': تشبع شرائي مرتفع جداً.');
@@ -1700,32 +1718,36 @@ function buildRecs(){
   {const need=core.filter(x=>x.diff>0),sum=need.reduce((a,x)=>a+x.diff,0);if(sum>coreCash)for(const x of need)x.diff*=coreCash/sum}
   // الصفقات السريعة (شموع 4 ساعات مغلقة)، والمبلغ والهدف والمدة حسب قوة السوق
   const buys=[];
-  for(const o of cands){const {K,Q,IA,c,atr}=o;if(!o.row&&!okH(o))continue;if(LM.block.has(o.sym)||isCore(o.sym,LM))continue;
+  for(let k=0;k<cands.length;k++){let o=cands[k];if(!o.row&&!okH(o))continue;if(LM.block.has(o.sym)||isCore(o.sym,LM))continue;
     const pc=pxCheck(o.sym);o.px=pc;if(pc.status==='bad')continue;
+    o=cands[k]=withLate(o);
+    const {K,Q,IA,c,atr}=o;
     if(!Q||!Q.bullBar||Q.idioDump||Q.alpha<Q.minA)continue;const slot=slotPct(LM,Q.str);
     if(Q.weakBlock){o.block=weakTxt(Q.sn);continue}
     if(Q.crashBlock){o.block='حارس الانهيار مفعل: تذبذب السوق عنيف واتساع الشموع الخضراء أقل من 55%.';continue}
     if(!Q.tbrOk){o.block='تدفق الشراء الفوري لـ 24 ساعة ('+(Q.tbr6*100).toFixed(1)+'%) دون 49.5%.';continue}
     if(Q.wild){o.block='العملة ضمن الثلث الأكثر تذبذباً الآن، وهذه الفئة أضعف تاريخياً.';continue}
-    if(!Q.driftOk){o.block='الإشارة الكمية إيجابية (درجة '+(Q.alpha*1000).toFixed(1)+') لكن السعر تحرك '+(Q.liveDrift*100).toFixed(1)+'% عن إغلاق 4س، ننتظر عودته قرب '+fp(Q.c4)+'.';continue}
+    if(!o.late&&!Q.driftOk){o.block='الإشارة الكمية إيجابية (درجة '+(Q.alpha*1000).toFixed(1)+') لكن السعر تحرك '+(Q.liveDrift*100).toFixed(1)+'% عن إغلاق 4س، ننتظر عودته قرب '+fp(Q.c4)+'.';continue}
     if(IA&&IA.trap){o.block='تكدس أفراد برافعة شرائية خطرة في العقود العامة (احتمال تصفية وشيكة)، ننتظر تهدئة التمويل.';continue}
     if(Q.rsi4h>=76){o.block='RSI '+Q.rsi4h.toFixed(0)+' في تشبع شرائي مفرط.';continue}
     if(o.row&&o.row.w>=slot)continue;
-    const X=EXITS[Q.str],stop=c-STOP_ATR*atr,risk=c-stop,t1=c+X.t1*atr,t2=X.t2?c+X.t2*atr:0,beStop=X.be?c+X.be*atr:0,rr=((t2?(t1+t2)/2:t1)-c)/risk;
+    const X=EXITS[Q.str],p0=o.late?Q.c4:c,stop=p0-STOP_ATR*atr,risk=c-stop,t1=p0+X.t1*atr,t2=X.t2?p0+X.t2*atr:0,beStop=X.be?p0+X.be*atr:0,rr=((t2?(t1+t2)/2:t1)-c)/risk;
     o.early=false;
-    buys.push(Object.assign(o,{stop,beStop,risk,t1,t2,rr,holdH:X.h,str:Q.str,slot}))}
-  buys.sort((a,b)=>(a.str===3)-(b.str===3)||b.Q.pri-a.Q.pri||b.conv-a.conv);
+    buys.push(Object.assign(o,{stop,beStop,risk,t1,t2,rr,holdH:X.h-(o.late?Math.floor(Math.max(0,Q.age)):0),str:Q.str,slot}))}
+  const tier=b=>(b.str===3?2:0)+(b.Q.age>=4?1:0); // الجديدة قبل المتأخرة، والمساندة آخراً
+  buys.sort((a,b)=>tier(a)-tier(b)||b.Q.pri-a.Q.pri||b.conv-a.conv);
   // الميزانية: كاش الجزء السريع. والإشارة القوية تستخدم أيضاً كاش الجزء الأساسي الفاضي (نصيب عملة خارج السوق) حتى نصف حصته، كما في الاختبار
   const bf=1-LM.buf/100,free0=hyp?capital-coreCap:Math.max(0,cash-coreCash),spare=coreCash-core.reduce((a,x)=>a+Math.max(0,x.diff),0),fastVal=P.rows.reduce((a,r)=>a+(isCore(r.p.sym,LM)?0:r.val),0);
-  const extra=SN.n?Math.max(0,Math.min(spare,coreCap/2,capital-coreCap/2-fastVal-free0)):0,free=free0+extra,budget=free*bf,reserve=free-budget,noCash=!hyp&&cash<=0,shown=[];let left=budget;
+  const extra=SN.n||buys.some(b=>b.str>0)?Math.max(0,Math.min(spare,coreCap/2,capital-coreCap/2-fastVal-free0)):0,free=free0+extra,budget=free*bf,reserve=free-budget,noCash=!hyp&&cash<=0,shown=[];let left=budget;
   for(const b of buys){
     const slot=b.slot;let amt=capital*slot/100;if(b.row)amt=Math.min(amt,Math.max(0,(slot-b.row.w)/100*capital));if(LM.maxOrder>0)amt=Math.min(amt,LM.maxOrder);
     if(amt<10){if(b.row)continue;amt=10}
     if(shown.length>=LM.maxCoins){b.block='شروطها مكتملة، لكن عدد الصفقات المسموح ('+LM.maxCoins+') امتلأ بفرص أعلى في الترتيب.';continue}
     if(b.str===3&&shown.filter(x=>x.str===3).length>=EXTRA_MAX){b.block='إشارة مساندة، والحد '+EXTRA_MAX+' صفقات مساندة معاً امتلأ.';continue}
     if(noCash){b.amt=0;b.ref=amt;shown.push(b);continue}
-    if(left<Math.max(10,amt*.5)){b.block='شروطها مكتملة، لكن لا كاش كافٍ في حصة الصفقات السريعة الآن.';continue}
-    b.amt=b.ref=Math.min(amt,left);left-=b.amt;shown.push(b)}
+    const room=b.str?left:Math.min(left,left-extra*bf); // العادية لا تستخدم كاش الجزء الأساسي
+    if(room<Math.max(10,amt*.5)){b.block='شروطها مكتملة، لكن لا كاش كافٍ في حصة الصفقات السريعة الآن.';continue}
+    b.amt=b.ref=Math.min(amt,room);left-=b.amt;shown.push(b)}
   // البيع
   const sells=[];
   for(const o of cands){if(!o.row||isCore(o.sym,LM))continue;const r=o.row;let pct=r.sellPct,why=r.why.slice();
@@ -1839,7 +1861,7 @@ function strengthCard(B){const s=B.SN,LM=limits(),R=REC_HIST,$$=n=>'$'+fn(Math.m
     h('div',{style:'overflow-x:auto;margin-top:10px'},h('table',null,h('thead',null,h('tr',null,...['القوة','المبلغ','ربحت','المتوسط','العدد'].map(x=>h('th',null,x)))),
       h('tbody',null,...STR_AR.map((t,i)=>{const q=R.st[i];return h('tr',{style:i===s.n?'background:rgba(43,212,160,.08)':''},h('td',null,h('b',null,t),i===s.n||(i===3&&s.minA<ALPHA_MIN)?h('span',{class:'up',title:'متاحة الآن'},' ●'):null),h('td',{class:'mono'},$$(i)),h('td',{class:'mono'},Math.round(q.win)+'%'),h('td',{class:'mono up'},sgn(q.avg)),h('td',{class:'mono'},String(q.n)))})))),
     h('p',{class:'muted small',style:'margin:8px 0 0'},'القوية وقوية جداً: هدف واحد عند +'+EXITS[1].t1+'×ATR وحتى '+EXITS[1].h+' ساعة. العادية: نصفان عند +2×ATR و+3.1×ATR وحتى 72 ساعة. المساندة: درجة 6 إلى 8 بالسوق القوي بعد تراجع، مبلغ صغير وخروج القوية. «ربحت» و«المتوسط» (للصفقة بعد الرسوم) من اختبار تاريخي منذ 2022، وليست وعداً.'))}
-function recHistNote(b){const q=REC_HIST.st[b.str],w=REC_HIST.st8y[b.str];return h('div',{class:'note',style:'margin-top:10px'},h('b',null,'سجل الإشارات من درجة «'+STR_AR[b.str]+'»: '),'ربحت '+Math.round(q.win)+'% من '+q.n+' صفقة منذ 2022 بمتوسط '+sgn(q.avg)+' للصفقة بعد الرسوم، ومنذ 2019 متوسط '+sgn(w.avg)+'.'+(b.str===3?' درجتها أقل من القوية، لذلك مبلغها ثلث مبلغها.':b.str?'':' أفضليتها أصغر، لذلك مبلغها ثلث مبلغ القوية.'))}
+function recHistNote(b){const q=REC_HIST.st[b.str],w=REC_HIST.st8y[b.str];return h('div',{class:'note',style:'margin-top:10px'},h('b',null,'سجل الإشارات من درجة «'+STR_AR[b.str]+'»: '),'ربحت '+Math.round(q.win)+'% من '+q.n+' صفقة منذ 2022 بمتوسط '+sgn(q.avg)+' للصفقة بعد الرسوم، ومنذ 2019 متوسط '+sgn(w.avg)+'.'+(b.str===3?' درجتها أقل من القوية، لذلك مبلغها ثلث مبلغها.':b.str?'':' أفضليتها أصغر، لذلك مبلغها ثلث مبلغ القوية.'),b.late?' الدخول المتأخر منذ 2022 (تقدير عادل): '+(b.str===3?'+2.0% للصفقة بعد 4 إلى 8 ساعات و+1.7% بعد 8 إلى 12، مقابل +2.0% في أول 4 ساعات.':'+1.6% للصفقة بعد 4 إلى 8 ساعات و+0.9% بعد 8 إلى 12، مقابل +1.4% في أول 4 ساعات.'):'')}
 function recHistCard(){const R=REC_HIST,O=R.old,sg=v=>[sgn(v),v>0?'up':'dn'];return h('details',{class:'card'},h('summary',null,'سجل الخطة سنة بسنة: قبل وبعد (2019-2026)'),
   h('p',{class:'small',style:'margin:8px 0'},'منذ 2022: العائد السنوي ',h('b',{class:'mono up'},R.cagr+'%'),' بدل '+O.cagr+'%، وأقصى تراجع ',h('b',{class:'mono dn'},R.dd+'%'),' بدل '+O.dd+'%، والصفقات السريعة '+R.n+' بدل '+O.n+'.'),
   h('div',{style:'overflow-x:auto'},h('table',null,h('thead',null,h('tr',null,...['السنة','السابقة v4','الحالية v5','صفقات سريعة (ربحت)'].map(x=>h('th',null,x)))),h('tbody',null,...R.rows.map(q=>h('tr',null,h('td',null,q[0]),...[sg(q[3]),sg(q[4]),[q[1]+' ('+Math.round(q[2])+'%)']].map(([v,k])=>h('td',null,h('span',{class:'mono '+(k||'')},v)))))))),
@@ -1851,7 +1873,8 @@ function recHistCard(){const R=REC_HIST,O=R.old,sg=v=>[sgn(v),v>0?'up':'dn'];ret
     h('li',null,'الصفقات الرابحة '+Math.round(R.win)+'% بدل '+Math.round(O.win)+'%، ومتوسط الصفقة '+sgn(R.avg)+' بدل '+sgn(O.avg)+'. أكثر الزيادة في العائد من الجزء الأساسي (قفزة علاوة Coinbase)، وفائدة فلتر العقود الدائمة والإشارات المساندة صغيرة.'),
     h('li',null,'الصفقة القوية ربع رأس المال، فضربة وقف واحدة تنزل الحساب نحو 1.5% إلى 3%. في 2019-2021 وصل أعمق تراجع '+R.dd8y+'% بدل '+O.dd8y+'%، وكانت 2021 و2026 أضعف قليلاً من القواعد السابقة.'),
     h('li',null,'الجزء الأساسي: '+R.core.win+'% فقط من صفقاته ربحت منذ 2022، لكن الرابحة أكبر بكثير من الخاسرة.'),
-    h('li',null,'التأخر في الشراء 4 إلى 8 ساعات بعد الإشارة القوية ينزّل متوسطها من +2.7% إلى +2.2%.')),
+    h('li',null,'الأرقام تفترض دخول كل إشارة في وقتها. لو تفتح الموقع مرتين في اليوم فقط، فالتقدير العادل منذ 2022 نحو 34% سنوياً بعد إبقاء الإشارة القوية '+LATE_H+' ساعة، بدل 27% حين كانت تختفي بعد 4 ساعات. وعلى 239 عملة أخرى 31% بدل 27%. وأقصى تراجع أعلى بنحو 1 إلى 3 نقاط.'),
+    h('li',null,'كلما دخلت أبكر كان أفضل: متوسط الإشارة القوية المتأخرة 8 إلى 12 ساعة نحو +0.9%، وعلى العملات الأخرى قريب من الصفر.')),
   h('p',{class:'muted small',style:'margin:8px 0 0'},'* من 15 آذار 2019 (tools/backtest/plan.js). محاكاة برسوم 0.1% وانزلاق 0.05% لكل طرف، وليست ضماناً. آخر تحديث '+R.upd+'.'))}
 function coreCard(B){
   const LM=limits();if(!(LM.core>0))return null;const dt=t=>t?new Date(t).toLocaleDateString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'UTC'}):'';
@@ -1872,6 +1895,7 @@ function buyCard(b,rank,B){
       h('div',null,h('span',{class:'muted small'},'#'+rank+' · '+b.d.name+' · درجة الإشارة '+(b.Q.alpha*1000).toFixed(1)),h('h2',{style:'margin-top:2px'},head)),
       h('div',{class:'row'},h('span',{class:'pill '+(halOf(sym)==='unk'?'d':'u'),title:HAL_T[halOf(sym)][1]},HAL_T[halOf(sym)][0]),h('span',{class:'pill '+(str?'u':'n')},'إشارة '+STR_AR[str]+' · قوة '+b.conv))),
     h('div',{class:'row',style:'gap:6px;flex-wrap:wrap;margin-top:8px'},cond(sn.bOk,'BTC خلال 30 يوماً '+strTxt(sn.b,100,1)),cond(sn.zOk,'علاوة Coinbase '+strTxt(sn.z,1,2)),str===0&&sn.pp!=null?cond(sn.ppOk,'علاوة العقود '+strTxt(sn.pp,1,1)):null,h('span',{class:'muted small'},(str===3?'مساندة بالسوق القوي بعد تراجع':'القوة '+str+' من 2')+'، فالمبلغ '+fn(amt/B.capital*100,1)+'% من رأس المال')),
+    b.late?h('div',{class:'note',style:'margin-top:10px'},h('b',null,'إشارة من '+hrsAr(Math.floor(b.Q.age))+' ولسا صالحة. '),'السعر الآن '+(c>=b.Q.c4?'أعلى':'أقل')+' من سعر الإشارة ($'+fp(b.Q.c4)+') بنسبة '+Math.abs((c/b.Q.c4-1)*100).toFixed(1)+'%، ولم يلمس وقفها ولا هدفها. الوقف والهدف محسوبان من سعر الإشارة. تنتهي بعد '+hrsAr(Math.max(1,Math.ceil(LATE_H-b.Q.age)))+' تقريباً.'):null,
     h('p',{style:'margin:8px 0 0'},'الكمية ≈ ',h('b',{class:'mono'},qtyFmt(units)+' '+sym),' بسعر السوق ',h('b',{class:'mono'},'$'+fp(c)),two?'. قسّمها إلى أمرَي OCO متساويين: النصف الأول هدفه ':'. ضع أمر OCO واحداً لكامل الكمية: الهدف ',h('b',{class:'mono up'},'$'+fp(b.t1)),...(two?[' والنصف الثاني هدفه ',h('b',{class:'mono up'},'$'+fp(b.t2))]:[]),' والوقف ',h('b',{class:'mono dn'},'$'+fp(b.stop)),'.'),
     h('div',{class:'two',style:'margin-top:10px'},
       recKV([['وقف الخسارة ('+STOP_ATR+'×ATR)','$'+fp(b.stop)+'  (-'+((b.risk/c)*100).toFixed(1)+'%)','dn'],['أقصى خسارة عند الوقف','$'+fn(units*b.risk,2)+' ('+(units*b.risk/B.capital*100).toFixed(2)+'% من رأس مالك)','dn'],...(two?[['الوقف بعد الهدف 1 (+0.3×ATR)','$'+fp(b.beStop)+'  (+'+pct(b.beStop)+')','up']]:[])]),
@@ -1885,7 +1909,7 @@ function buyCard(b,rank,B){
     ...(recNews(sym).length?[h('h4',null,'أخبار مؤثرة'),...recNews(sym)]:[]),
     h('h4',null,'ما الذي قد يفسدها؟'),recList(recRisks(b).length?recRisks(b):['لا مخاطر بارزة الآن، لكن التزم بالوقف دائماً.'],'dn'),
     recBar(b),
-    h('p',{class:'muted small',style:'margin:10px 0 0'},'الدخول مبني على إغلاق شموع 4 ساعات كاملة ومشروط ببقاء السعر فوق '+fp(b.stop)+'.'))}
+    h('p',{class:'muted small',style:'margin:10px 0 0'},'الدخول مبني على إغلاق شموع 4 ساعات كاملة ومشروط ببقاء السعر فوق '+fp(b.stop)+(b.late?' وتحت '+fp(b.Q.c4*(1+DRIFT_MAX)):'')+'.'))}
 function sellCard(s,B){
   const {o,r}=s,px=r.px,tail=r.p.qty-s.qty;
   return h('section',{class:'card rec-card',style:'border-inline-start:4px solid var(--dn)'},
@@ -1908,7 +1932,7 @@ function renderRecs(){
   const fg=NW.fng;
   kids.push(h('div',{class:'card'},
     h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},h('h2',null,'التوصيات: ماذا تفعل الآن'),h('span',{class:'muted small'},'قواعد v5 على إغلاق 4 ساعات · '+fmtT(Date.now(),36e5).slice(-5))),
-    h('p',{class:'muted small',style:'margin:6px 0 10px'},'28 عملة فورية (Spot) تُفحص عند كل إغلاق 4 ساعات. الخطة جزآن: جزء أساسي BTC وETH بمتوسط 50 يوماً أو قفزة علاوة Coinbase، وصفقات سريعة مبلغها وهدفها ومدتها حسب قوة السوق.'),
+    h('p',{class:'muted small',style:'margin:6px 0 10px'},'28 عملة فورية (Spot) تُفحص عند كل إغلاق 4 ساعات. الخطة جزآن: جزء أساسي BTC وETH بمتوسط 50 يوماً أو قفزة علاوة Coinbase، وصفقات سريعة مبلغها وهدفها ومدتها حسب قوة السوق. الإشارة القوية تبقى ظاهرة '+LATE_H+' ساعة ما دام سعرها مناسباً، فيكفي فتح الموقع مرتين في اليوم.'),
     h('div',{class:'tiles'},
       h('div',{class:'tile u'},h('small',null,'نقدك المتاح'),h('b',{class:'mono'},B.hyp?'—':'$'+fn(B.cash,0)),h('span',{class:'st muted'},B.hyp?'سجّل نقدك في محفظتي':'للصفقات السريعة $'+fn(B.budget,0))),
       h('div',{class:'tile'},h('small',null,'فرص شراء'),h('b',{class:'mono'},B.buys.length),h('span',{class:'st muted'},'مرتبة حسب الأولوية')),
@@ -1947,7 +1971,7 @@ function renderRecs(){
       B.budget-totBuy>=10?h('p',{class:'muted small',style:'margin:6px 0 0'},'يبقى $'+fn(B.budget-totBuy,0)+' جاهزاً لأول فرصة جديدة تكتمل شروطها، بحد '+fn(B.slot,1)+'% للعملة الواحدة.'):null));
     B.buys.forEach((b,i)=>kids.push(buyCard(b,i+1,B)));
   }
-  else kids.push(h('div',{class:'card'},h('p',{class:'muted'},'لا صفقة سريعة مكتملة الشروط الآن. الشروط عند إغلاق 4 ساعات: درجة إشارة 8 أو أكثر، شمعة خضراء، شراء فوري 24 ساعة ≥ 49.5%، العملة خارج الثلث الأكثر تذبذباً، ولا انهيار في السوق ولا تكدس رافعة. البقاء بالكاش جزء من الخطة.')));
+  else kids.push(h('div',{class:'card'},h('p',{class:'muted'},'لا صفقة سريعة مكتملة الشروط الآن، ولا إشارة قوية من آخر '+LATE_H+' ساعة ما زالت صالحة. الشروط عند إغلاق 4 ساعات: درجة إشارة 8 أو أكثر، شمعة خضراء، شراء فوري 24 ساعة ≥ 49.5%، العملة خارج الثلث الأكثر تذبذباً، ولا انهيار في السوق ولا تكدس رافعة. البقاء بالكاش جزء من الخطة.')));
   if(B.buys.length>1&&B.budget>0)kids.push(h('p',{class:'muted small'},'مجموع الشراء المقترح $'+fn(B.buys.reduce((a,b)=>a+b.amt,0),0)+' من ميزانية $'+fn(B.budget,0)+(B.budget-B.buys.reduce((a,b)=>a+b.amt,0)>=10?'، ويتبقى $'+fn(B.budget-B.buys.reduce((a,b)=>a+b.amt,0),0)+' لفرص قادمة.':' (توزيع كامل للميزانية المتاحة).')));
   kids.push(h('h2',{style:'margin:8px 0 0'},'توصيات البيع من محفظتك'));
   if(B.sells.length)B.sells.forEach(s=>kids.push(sellCard(s,B)));
@@ -1964,7 +1988,7 @@ function renderRecs(){
   recAlerts(B)}
 function recAlerts(B){
   const cur=new Set(B.buys.map(b=>b.sym));
-  if(RC.prev&&!RC.first){for(const s of cur)if(!RC.prev.has(s)){const b=B.buys.find(x=>x.sym===s);toast('فرصة شراء '+STR_AR[b.str]+': '+s+' بقيمة $'+fn(b.amt||b.ref,0)+' · وقف $'+fp(b.stop)+' · هدف $'+fp(b.t1),'u',1)}}
+  if(RC.prev&&!RC.first){for(const s of cur)if(!RC.prev.has(s)){const b=B.buys.find(x=>x.sym===s);toast('فرصة شراء '+STR_AR[b.str]+(b.late?' (إشارة من '+hrsAr(Math.floor(b.Q.age))+' ولسا صالحة)':'')+': '+s+' بقيمة $'+fn(b.amt||b.ref,0)+' · وقف $'+fp(b.stop)+' · هدف $'+fp(b.t1),'u',1)}}
   const sc=new Set(B.sells.map(x=>x.o.sym));
   if(RC.prevS&&!RC.first0){for(const s of sc)if(!RC.prevS.has(s)){const x=B.sells.find(y=>y.o.sym===s);toast('توصية بيع: '+s+' — بيع '+Math.round(x.pct)+'% (~'+qtyFmt(x.qty)+' '+s+')'+(x.why&&x.why[0]?' · '+x.why[0]:''),'d',1)}}
   RC.prevS=sc;RC.first0=true;
