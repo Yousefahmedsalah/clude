@@ -30,7 +30,7 @@ const CORE_SHARE = Math.min(0.8, Math.max(0, Number(process.env.CORE_SHARE ?? 0.
 const MAX_POS = Math.min(10, Math.max(1, Number(process.env.MAX_POS || 5) || 5));
 const MAX_DD_PCT = Math.min(50, Math.max(3, Number(process.env.MAX_DD_PCT || 15) || 15));
 const COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v9). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
+// قوة الإشارة (v10). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3; // st = 3 للصفقة الصغيرة الإضافية
 const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء الهبطة: السوق نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً أو القوة 2. حجم وخروج القوية (الشرح في index.html)
@@ -39,6 +39,9 @@ const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء اله�
 const LATE_H = 12, DRIFT_MAX = 0.022;
 const REB_MIN = -0.25; // st = 5 ارتداد: بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم وخروج العادية (الشرح في index.html)
 const REB_ADD = 1.5; // الارتداد على شراءين متساويين: الثاني إذا نزل السعر 1.5×ATR تحت سعر الإشارة قبل الهدف 1، بنفس الوقف والهدفين. البوت يفحصه كل ساعة
+// v10 (الشرح في index.html): ACC_* «تجميع» يفتح ارتداد أيضاً (متوسط العملات تحت قمة 30 يوماً بـ33% أو أكثر، وعلاوة Coinbase Z ≥ 0.25). REB_B24: لا ارتداد بعد صعود BTC أكثر من 1% خلال 24 ساعة.
+// CALM_VT (m.calm): سوق هادي وBTC طالع خلال 7 أيام: القوية تصير صغيرة (st = 3) والعادية تُلغى. WEAK_Z: العادية تُلغى مع علاوة سالبة بوضوح
+const ACC_Z = 0.25, ACC_DH = -0.33, REB_B24 = 0.01, CALM_VT = 1.2, WEAK_Z = -0.7;
 const WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
 const STRONG_SLOT = Math.min(0.25, 0.5 * (1 - CORE_SHARE)); // حصة الصفقة القوية من الميزانية
 const minUsd = inst => Math.max(6, inst.minOrderAmt * 1.1);
@@ -255,8 +258,8 @@ function prep(H) {
 }
 
 function snapshot4h(P, b4, coreData) {
-  let n = 0, r6 = 0, r12 = 0, r18 = 0, r42 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0, bullCnt = 0, tbrSum = 0;
-  const bi = {};
+  let n = 0, r6 = 0, r12 = 0, r18 = 0, r42 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0, bullCnt = 0, tbrSum = 0, dhSum = 0;
+  const bi = {}, hi30 = {};
   for (const s in P) {
     const A = P[s], i = A.bMap.get(b4);
     if (i == null || i < 120 || !isFinite(A.gk30[i]) || !isFinite(A.e50[i])) continue;
@@ -265,6 +268,8 @@ function snapshot4h(P, b4, coreData) {
     n++; r6 += ci / A.c[i - 6] - 1; r12 += ci / A.c[i - 12] - 1; r18 += ci / A.c[i - 18] - 1; r42 += ci / A.c[i - 42] - 1;
     gk6 += A.gk6[i]; gk30 += A.gk30[i]; if (ci > A.e50[i]) abv50++;
     if (ci > A.B[i].o) bullCnt++;
+    let hi = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi = Math.max(hi, A.B[j].h);
+    hi30[s] = hi; dhSum += ci / hi - 1;
     tbrSum += (A.hasTB && isFinite(A.tbr6[i])) ? A.tbr6[i] : 0.5;
     let v1 = 0, v4 = 0;
     for (let j = i - 23; j <= i; j++) v1 += A.lr[j] ** 2;
@@ -279,18 +284,19 @@ function snapshot4h(P, b4, coreData) {
     else if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreData.prem.z));
   }
   const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
-  const b180 = ib != null && ib >= 180 ? Ab.c[ib] / Ab.c[ib - 180] - 1 : null; // صعود BTC خلال 30 يوماً
+  const bRet = k => ib != null && ib >= k ? Ab.c[ib] / Ab.c[ib - k] - 1 : null, b180 = bRet(180); // صعود BTC خلال 30 يوماً
   const pf = coreData && coreData.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null; // علاوة العقود الدائمة (قراءة فقط)
   const m = {
     n, r6: r6 / n, r12: r12 / n, r18: r18 / n, r42: r42 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
-    b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180,
+    b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180, b7d: bRet(42), b24: bRet(6), dhm: dhSum / n,
     st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
   };
-  m.weakBlock = m.st === 0 && perp != null && perp < PERP_MIN; // سوق عادي والمتداولون يخرجون: لا نشتري
+  m.calm = m.vt <= CALM_VT && m.b7d > 0; // سوق هادي بعد صعود
+  m.weakBlock = m.st === 0 && ((perp != null && perp < PERP_MIN) || pz < WEAK_Z || m.calm); // سوق عادي والمتداولون يخرجون، أو علاوة سالبة، أو هادي بعد صعود: لا نشتري
   m.dip = (pz >= DIP_Z || m.st === 2) && m.r6 <= DIP_MIN;
-  m.mid = m.st === 1 && pz >= PREM_MIN && pz < DIP_Z;
-  m.reb = m.st === 0 && m.r42 <= REB_MIN;
+  m.mid = (m.st === 1 && pz >= PREM_MIN && pz < DIP_Z) || (m.st > 0 && m.calm);
+  m.reb = m.st === 0 && (m.r42 <= REB_MIN || (pz >= ACC_Z && m.dhm <= ACC_DH)) && m.b24 <= REB_B24;
   m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
   const volRankMap = {};
@@ -320,10 +326,9 @@ function snapshot4h(P, b4, coreData) {
     const qual = !idioDump && !wild && !crashBlock && !m.weakBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
     // ترتيب الفرص: الأبعد عن قمة 30 يوماً مع شراء فوري أعلى خلال 48 ساعة
     const tbr12 = A.hasTB && isFinite(A.tbr12[i]) ? A.tbr12[i] : 0.5;
-    let hi30 = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi30 = Math.max(hi30, A.B[j].h);
-    const pri = -(c4 / hi30 - 1) + 4 * (tbr12 - 0.5);
+    const pri = -(c4 / hi30[s] - 1) + 4 * (tbr12 - 0.5);
     Q[s] = {
-      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, qual, baseQual, dip: m.dip && resid24 > DIP_REL && !(qual && alpha >= ALPHA_MIN), reb: m.reb && resid24 > DIP_REL, pri,
+      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, qual, baseQual, dip: m.dip && resid24 > DIP_REL && !(qual && alpha >= ALPHA_MIN && !m.mid), reb: m.reb && resid24 > DIP_REL, pri,
       r6: cr6, r12: cr12, r18: cr18, idioDump, relVol, resid24, resid72, flowAccel,
       hasTB: A.hasTB, rsi: A.rsi14[i], e50: A.e50[i], alpha, rankScore, flushSetup, vrLeader, m
     };
@@ -503,7 +508,7 @@ async function fetchIntel() {
 }
 
 (async () => {
-  console.log(`=== Bybit Quant Spot Bot v9 (signal strength + dip + rebound in 2 buys) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
+  console.log(`=== Bybit Quant Spot Bot v10 (signal strength + dip + rebound in 2 buys + calm-market filter) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
   const st = loadState();
   if (!st.cool) st.cool = {};
   if (!st.coolLoss) st.coolLoss = {};
@@ -525,7 +530,7 @@ async function fetchIntel() {
   const latest4h = P.BTC.B[P.BTC.B.length - 1].t;
   const snap = snapshot4h(P, latest4h, coreData);
   if (!snap) throw new Error('Could not build 4h quant snapshot');
-  console.log(`Latest closed 4h bar: ${new Date(latest4h).toISOString()} | vt=${snap.m.vt.toFixed(2)}x breadth=${Math.round(snap.m.bullBreadth * 100)}% tbr24=${(snap.m.tbrMkt * 100).toFixed(1)}% premZ=${snap.m.pz.toFixed(2)} btc30d=${snap.m.b180 == null ? 'n/a' : (snap.m.b180 * 100).toFixed(1) + '%'} | strength=${snap.m.st}/2 mkt24h=${(snap.m.r6 * 100).toFixed(1)}%${snap.m.dip ? ' DIP' : ''}`);
+  console.log(`Latest closed 4h bar: ${new Date(latest4h).toISOString()} | vt=${snap.m.vt.toFixed(2)}x breadth=${Math.round(snap.m.bullBreadth * 100)}% tbr24=${(snap.m.tbrMkt * 100).toFixed(1)}% premZ=${snap.m.pz.toFixed(2)} btc30d=${snap.m.b180 == null ? 'n/a' : (snap.m.b180 * 100).toFixed(1) + '%'} | strength=${snap.m.st}/2 mkt24h=${(snap.m.r6 * 100).toFixed(1)}%${snap.m.dip ? ' DIP' : ''}${snap.m.reb ? ' REBOUND' : ''}${snap.m.calm ? ' CALM' : ''}`);
 
   // 3) قراءة رصيد المحفظة من Bybit (إذا كانت المفاتيح موجودة)
   let wallet = null;

@@ -12,7 +12,7 @@ const COINS = [
   'ALGO','HBAR','GRT','SUI','APT','ARB','OP','RENDER','FET','ICP','FIL','VET','STX','SEI'
 ];
 const START = 500, FEE = 0.001, SLIP = 0.0005, MAXPOS = 4, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v9): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد الحجم والهدف والمدة لكل الوكلاء والفريق.
+// قوة الإشارة (v10): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد الحجم والهدف والمدة لكل الوكلاء والفريق.
 // نفس الأرقام في index.html وtools/bybit-bot.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75;
 // v5: PERP_MIN حد علاوة العقود الدائمة للإشارة العادية. EXTRA_*: بالسوق القوي بعد تراجع (أقل من نصف العملات فوق EMA50) نقبل درجة 6 إلى 8 بحجم صغير وبحد أقصى 3 صفقات (st = 3)
@@ -24,6 +24,9 @@ const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15;
 const REB_MIN = -0.25;
 // v9 الشراء الثاني للارتداد: أمر Limit بنفس المبلغ عند (سعر الدخول - 1.5×ATR) بنفس الوقف والأهداف والمدة. يُلغى إذا وصل السعر الهدف 1 قبله
 const REB_ADD = 1.5;
+// v10 (الشرح في index.html): ACC_* «تجميع» يفتح ارتداد أيضاً: متوسط العملات تحت قمة 30 يوماً بـ33% أو أكثر وعلاوة Coinbase Z ≥ 0.25. REB_B24: لا ارتداد بعد صعود BTC أكثر من 1% خلال 24 ساعة.
+// CALM_VT (m.calm): تذبذب السوق 1.2× من معتاده أو أقل وBTC طالع خلال 7 أيام: القوية تصير st = 3 صغيرة (m.mid)، والعادية تُلغى. WEAK_Z: العادية تُلغى مع علاوة سالبة بوضوح
+const ACC_Z = 0.25, ACC_DH = -0.33, REB_B24 = 0.01, CALM_VT = 1.2, WEAK_Z = -0.7;
 const STOP_ATR = 2.8, WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
 
 function loadCoreFile() {
@@ -158,8 +161,8 @@ function coreStatus(P, coreFile, s, t) {
 
 // حساب عوامل السوق والعوامل الفردية عند إغلاق شمعة 4 ساعات (t % 4h === 3h)
 function snapshot4h(P, b4, coreFile) {
-  let n = 0, r6 = 0, r12 = 0, r18 = 0, r42 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0, bullCnt = 0, tbrSum = 0;
-  const bi = {};
+  let n = 0, r6 = 0, r12 = 0, r18 = 0, r42 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0, bullCnt = 0, tbrSum = 0, dhSum = 0;
+  const bi = {}, hi30 = {};
   for (const s in P) {
     const A = P[s], i = A.bMap.get(b4);
     if (i == null || i < 120 || !isFinite(A.gk30[i]) || !isFinite(A.e50[i])) continue;
@@ -168,6 +171,8 @@ function snapshot4h(P, b4, coreFile) {
     n++; r6 += ci / A.c[i - 6] - 1; r12 += ci / A.c[i - 12] - 1; r18 += ci / A.c[i - 18] - 1; r42 += ci / A.c[i - 42] - 1;
     gk6 += A.gk6[i]; gk30 += A.gk30[i]; if (ci > A.e50[i]) abv50++;
     if (ci > A.B[i].o) bullCnt++;
+    let hi = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi = Math.max(hi, A.B[j].h);
+    hi30[s] = hi; dhSum += ci / hi - 1;
     tbrSum += (A.hasTB && isFinite(A.tbr6[i])) ? A.tbr6[i] : 0.5;
     let v1 = 0, v4 = 0;
     for (let j = i - 23; j <= i; j++) v1 += A.lr[j] ** 2;
@@ -182,18 +187,19 @@ function snapshot4h(P, b4, coreFile) {
     else if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreFile.prem.z));
   }
   const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
-  const b180 = ib != null && ib >= 180 ? Ab.c[ib] / Ab.c[ib - 180] - 1 : null; // صعود BTC خلال 30 يوماً
+  const bRet = k => ib != null && ib >= k ? Ab.c[ib] / Ab.c[ib - k] - 1 : null, b180 = bRet(180); // صعود BTC خلال 30 يوماً
   const pf = coreFile && coreFile.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null; // علاوة العقود الدائمة (قراءة فقط)
   const m = {
     n, r6: r6 / n, r12: r12 / n, r18: r18 / n, r42: r42 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
-    b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180,
+    b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180, b7d: bRet(42), b24: bRet(6), dhm: dhSum / n,
     st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
   };
-  m.weakBlock = m.st === 0 && perp != null && perp < PERP_MIN; // سوق عادي والمتداولون يخرجون: لا نشتري
+  m.calm = m.vt <= CALM_VT && m.b7d > 0; // سوق هادي بعد صعود
+  m.weakBlock = m.st === 0 && ((perp != null && perp < PERP_MIN) || pz < WEAK_Z || m.calm); // سوق عادي والمتداولون يخرجون، أو علاوة سالبة، أو هادي بعد صعود: لا نشتري
   m.dip = (pz >= DIP_Z || m.st === 2) && m.r6 <= DIP_MIN;
-  m.mid = m.st === 1 && pz >= PREM_MIN && pz < DIP_Z;
-  m.reb = m.st === 0 && m.r42 <= REB_MIN;
+  m.mid = (m.st === 1 && pz >= PREM_MIN && pz < DIP_Z) || (m.st > 0 && m.calm);
+  m.reb = m.st === 0 && (m.r42 <= REB_MIN || (pz >= ACC_Z && m.dhm <= ACC_DH)) && m.b24 <= REB_B24;
   m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
   const volRankMap = {};
@@ -221,11 +227,10 @@ function snapshot4h(P, b4, coreFile) {
     alpha += 0.003 * pz;
     const rankScore = (tbr6 - 0.5) * 2 + (m.bullBreadth - 0.5) * 0.5 - 0.3 * rv - 0.2 * resid24 + 0.05 * pz;
     const qual = !idioDump && !wild && !crashBlock && !m.weakBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
-    const dip = m.dip && resid24 > DIP_REL && !(qual && alpha >= ALPHA_MIN), reb = m.reb && resid24 > DIP_REL, mk = dip || reb; // mk: إشارة من حالة السوق كله
+    const dip = m.dip && resid24 > DIP_REL && !(qual && alpha >= ALPHA_MIN && !m.mid), reb = m.reb && resid24 > DIP_REL, mk = dip || reb; // mk: إشارة من حالة السوق كله
     // ترتيب الفريق عند تعدد الفرص: الأبعد عن قمة 30 يوماً مع شراء فوري أعلى خلال 48 ساعة
     const tbr12 = A.hasTB && isFinite(A.tbr12[i]) ? A.tbr12[i] : 0.5;
-    let hi30 = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi30 = Math.max(hi30, A.B[j].h);
-    const pri = -(c4 / hi30 - 1) + 4 * (tbr12 - 0.5);
+    const pri = -(c4 / hi30[s] - 1) + 4 * (tbr12 - 0.5);
     Q[s] = {
       s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, qual, baseQual, dip, reb, mk, pri,
       r6: cr6, r12: cr12, r18: cr18, idioDump, relVol, resid24, resid72, flowAccel,
@@ -248,7 +253,7 @@ const AGENTS = {
   },
   meanrev: {
     name: 'ارتداد استنزاف السيولة',
-    desc: 'يشتري انعكاس شمعة 4س بعد موجات تصفية السوق، وهبطة السوق 7% بالسوق القوي، ونزول السوق 25% خلال أسبوع. الحجم والهدف حسب قوة السوق',
+    desc: 'يشتري انعكاس شمعة 4س بعد موجات تصفية السوق، وهبطة السوق 7% بالسوق القوي، ونزول السوق 25% خلال أسبوع أو 33% تحت قمة الشهر مع شراء أمريكي. الحجم والهدف حسب قوة السوق',
     entry: q => q.mk || q.baseQual && q.bos && (q.flushSetup || (q.m.r12 < -0.020 && (q.r12 < -0.07 || q.r18 < -0.09) && q.m.vt >= 1.08)) && q.alpha >= 0.0085
   },
   breakout: {
