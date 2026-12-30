@@ -30,9 +30,10 @@ const CORE_SHARE = Math.min(0.8, Math.max(0, Number(process.env.CORE_SHARE ?? 0.
 const MAX_POS = Math.min(10, Math.max(1, Number(process.env.MAX_POS || 5) || 5));
 const MAX_DD_PCT = Math.min(50, Math.max(3, Number(process.env.MAX_DD_PCT || 15) || 15));
 const COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v5). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
+// قوة الإشارة (v6). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3; // st = 3 للصفقة الصغيرة الإضافية
+const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء الهبطة: السوق نزل 7% أو أكثر خلال 24 ساعة وعلاوة Coinbase قوية جداً. حجم وخروج القوية (الشرح في index.html)
 // GitHub لا يشغّل البوت كل ساعة فعلياً، فقد تفوته شمعة. الإشارة القوية من شمعة فاتته تبقى صالحة 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2% (نفس قاعدة الموقع)
 const LATE_H = 12, DRIFT_MAX = 0.022;
 const WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
@@ -284,6 +285,7 @@ function snapshot4h(P, b4, coreData) {
     st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
   };
   m.weakBlock = m.st === 0 && perp != null && perp < PERP_MIN; // سوق عادي والمتداولون يخرجون: لا نشتري
+  m.dip = pz >= DIP_Z && m.r6 <= DIP_MIN;
   m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
   const volRankMap = {};
@@ -316,7 +318,7 @@ function snapshot4h(P, b4, coreData) {
     let hi30 = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi30 = Math.max(hi30, A.B[j].h);
     const pri = -(c4 / hi30 - 1) + 4 * (tbr12 - 0.5);
     Q[s] = {
-      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, qual, baseQual, pri,
+      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, qual, baseQual, dip: m.dip && resid24 > DIP_REL && !(qual && alpha >= ALPHA_MIN), pri,
       r6: cr6, r12: cr12, r18: cr18, idioDump, relVol, resid24, resid72, flowAccel,
       hasTB: A.hasTB, rsi: A.rsi14[i], e50: A.e50[i], alpha, rankScore, flushSetup, vrLeader, m
     };
@@ -330,7 +332,7 @@ function snapshot4h(P, b4, coreData) {
 
 const AGENTS = {
   trend: q => q.baseQual && q.bos && q.c4 > q.e50 && q.m.vr > 1.06 && q.m.b50 >= 0.45 && q.resid24 > 0.008 && q.rsi >= 48 && q.rsi <= 70 && q.alpha >= 0.008,
-  meanrev: q => q.baseQual && q.bos && (q.flushSetup || (q.m.r12 < -0.020 && (q.r12 < -0.07 || q.r18 < -0.09) && q.m.vt >= 1.08)) && q.alpha >= 0.0085,
+  meanrev: q => q.dip || q.baseQual && q.bos && (q.flushSetup || (q.m.r12 < -0.020 && (q.r12 < -0.07 || q.r18 < -0.09) && q.m.vt >= 1.08)) && q.alpha >= 0.0085,
   breakout: q => q.baseQual && q.m.vt >= 1.04 && q.relVol > 0.05 && (!q.hasTB || q.tbr6 >= 0.498) && q.rsi < 73 && q.alpha >= 0.008,
   momentum: q => q.baseQual && q.bos && q.rankScore >= 0.015 && q.rsi < 72 && q.alpha >= 0.008,
   bold: q => q.baseQual && q.alpha >= 0.0085 && q.rankScore >= 0.01 && q.rsi < 74
@@ -496,7 +498,7 @@ async function fetchIntel() {
 }
 
 (async () => {
-  console.log(`=== Bybit Quant Spot Bot v5 (signal strength) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
+  console.log(`=== Bybit Quant Spot Bot v6 (signal strength + dip) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
   const st = loadState();
   if (!st.cool) st.cool = {};
   if (!st.coolLoss) st.coolLoss = {};
@@ -518,7 +520,7 @@ async function fetchIntel() {
   const latest4h = P.BTC.B[P.BTC.B.length - 1].t;
   const snap = snapshot4h(P, latest4h, coreData);
   if (!snap) throw new Error('Could not build 4h quant snapshot');
-  console.log(`Latest closed 4h bar: ${new Date(latest4h).toISOString()} | vt=${snap.m.vt.toFixed(2)}x breadth=${Math.round(snap.m.bullBreadth * 100)}% tbr24=${(snap.m.tbrMkt * 100).toFixed(1)}% premZ=${snap.m.pz.toFixed(2)} btc30d=${snap.m.b180 == null ? 'n/a' : (snap.m.b180 * 100).toFixed(1) + '%'} | strength=${snap.m.st}/2`);
+  console.log(`Latest closed 4h bar: ${new Date(latest4h).toISOString()} | vt=${snap.m.vt.toFixed(2)}x breadth=${Math.round(snap.m.bullBreadth * 100)}% tbr24=${(snap.m.tbrMkt * 100).toFixed(1)}% premZ=${snap.m.pz.toFixed(2)} btc30d=${snap.m.b180 == null ? 'n/a' : (snap.m.b180 * 100).toFixed(1) + '%'} | strength=${snap.m.st}/2 mkt24h=${(snap.m.r6 * 100).toFixed(1)}%${snap.m.dip ? ' DIP' : ''}`);
 
   // 3) قراءة رصيد المحفظة من Bybit (إذا كانت المفاتيح موجودة)
   let wallet = null;
@@ -690,14 +692,14 @@ async function fetchIntel() {
   for (const s of snap.order) {
     if (CORE_SHARE > 0 && (s === 'BTC' || s === 'ETH')) continue;
     const q = snap.Q[s];
-    if (!q || !q.qual || q.alpha < snap.m.minAlpha) continue;
+    if (!q || (!q.dip && (!q.qual || q.alpha < snap.m.minAlpha))) continue;
     const ic = intel && intel.coins ? intel.coins[s] : null;
     if (ic && ic.deriv && ic.deriv.s != null && ic.deriv.s <= -35) {
       console.log(`[SKIP TRAP] ${s}: leverage trap detected on OKX derivatives (s=${ic.deriv.s})`);
       continue;
     }
     const full = Object.keys(AGENTS).filter(k => AGENTS[k](q));
-    candidates.push({ s, q, ex: q.alpha < ALPHA_MIN, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
+    candidates.push({ s, q, ex: !q.dip && q.alpha < ALPHA_MIN, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
   }
   // الإشارات القوية من الشمعات التي فاتت البوت منذ آخر تشغيل
   if (isNew4h) for (const s of snap.order) {
@@ -709,10 +711,10 @@ async function fetchIntel() {
       const b4 = latest4h - back * 144e5, age = (now - (b4 + 144e5)) / 36e5;
       if (b4 <= (st.last4h || 0) || age >= LATE_H) break;
       const sn = pastSnap[back] || (pastSnap[back] = snapshot4h(P, b4, coreData)), q = sn && sn.Q[s];
-      if (!q || !q.qual || q.alpha < sn.m.minAlpha) continue;
+      if (!q || (!q.dip && (!q.qual || q.alpha < sn.m.minAlpha))) continue;
       const lo = q.c4 - q.atr4 * STOP_ATR, hi = q.c4 + q.atr4 * STRONG.tpATR, px = pxOf(s);
       const alive = px > lo + 0.3 * q.atr4 && px < hi && px / q.c4 - 1 <= DRIFT_MAX && !P[s].K.some(k => k[0] >= b4 + 144e5 && (k[3] <= lo || k[2] >= hi));
-      if (sn.m.st > 0 && alive) candidates.push({ s, q, ex: q.alpha < ALPHA_MIN, by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
+      if (sn.m.st > 0 && alive) candidates.push({ s, q, ex: !q.dip && q.alpha < ALPHA_MIN, by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
       break;
     }
   }
@@ -795,7 +797,7 @@ async function fetchIntel() {
         }
       } else wallet.usdtFree -= cost;
       st.pos[s] = {
-        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: ex ? 3 : sig, holdH: plan.holdH - (late ? Math.floor(age) : 0),
+        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: q.dip ? 4 : ex ? 3 : sig, holdH: plan.holdH - (late ? Math.floor(age) : 0),
         stop, sl0: Number(roundStep(stop, inst.tickSize)), beStop: livePx + q.atr4 * WEAK.beATR, tp1: split ? tp1 : 0, tp: split || !tp1 ? tp : tp1, by,
         orderId: ord1?.orderId || null, orderId2: ord2?.orderId || null
       };

@@ -1,21 +1,22 @@
 // اختبار «الإشارة القوية تبقى صالحة 12 ساعة» (LATE_H في index.html): شخص يفتح الموقع في ساعات محددة كل يوم (UTC) ولا يتابعه بينها.
-// قبل: الإشارة تختفي بعد 4 ساعات. بعد: القوية والقوية جداً والمساندة تبقى 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2%، ووقفها وهدفها من سعر الإشارة.
+// أ: الإشارة تختفي بعد 4 ساعات (قواعد v5). ب: القوية والقوية جداً والمساندة تبقى 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2%، ووقفها وهدفها من سعر الإشارة (v5). ج: مثل ب مع إشارة «هبطة» (v6).
 // التشغيل:  for o in 0 1 2 3; do OFF=$o HIST=hist8y node tools/backtest/late.js & done; wait     (التقدير العادل = متوسط الأربعة)
 // الدخول بسعر ساعة فتح الموقع، ونفس الرسوم والانزلاق والمبالغ والحدود في plan.js. لو لمس الوقف والهدف في نفس الساعة نحسبه وقفاً.
-const {X,CORE,premium,market,dayIdx,strength,surge}=require('./plan.js');const H1=36e5,H4=144e5,DAY=864e5,STOP=2.8,UP=.022,DOWN=.025,LATE_H=12,COST=.0015;
+const {X,CORE,premium,market,dayIdx,strength,surge,isDip,DIP_REL}=require('./plan.js');const H1=36e5,H4=144e5,DAY=864e5,STOP=2.8,UP=.022,DOWN=.025,LATE_H=12,COST=.0015;
 const WEAK={part:.5,t1:2,t2:3.1,be:.3,h:72,slot:.0825,cap:.5},STRONG={t1:3.5,t2:3.5,h:96,slot:.25,cap:.75},EXTRA={...STRONG,slot:.0825};
 const SCHED={'7 و19':[7,19],'9 و21':[9,21],'5 و17':[5,17],'8 و14 و22':[8,14,22],'مرة عند 18':[18]};
 const net=(x,e)=>.999*x*.9995*.999/(e*1.0005),clip=x=>Math.max(-1.5,Math.min(1.5,x));
 // الإشارات المقبولة في شمعة واحدة، بنفس شروط الموقع
-function signals(m){const st=strength(m);if((m.vt>1.6&&m.bullBreadth<.55)||(!st&&m.perp!=null&&m.perp<-1.5))return [];const min=st&&m.b50<.5?.006:.008;
-  return m.a.filter(f=>f.s!=='BTC'&&f.s!=='ETH'&&f.bull&&!f.idio&&f.rsi<76&&f.rank<.67&&f.tbr6>=.495&&f.alpha+.003*clip(m.z)>=min).map(f=>{const ex=f.alpha+.003*clip(m.z)<.008;return {f,st,ex,P:ex?EXTRA:st?STRONG:WEAK,rk:-f.dh+4*(f.tbr12-.5)-(ex?100:0),end:m.t+H4}})}
+function signals(m,useDip=true){const st=strength(m),no=(m.vt>1.6&&m.bullBreadth<.55)||(!st&&m.perp!=null&&m.perp<-1.5),dip=useDip&&isDip(m),min=st&&m.b50<.5?.006:.008,out=[];if(no&&!dip)return out;
+  for(const f of m.a){if(f.s==='BTC'||f.s==='ETH')continue;const k=f.alpha+.003*clip(m.z),ok=!no&&f.bull&&!f.idio&&f.rsi<76&&f.rank<.67&&f.tbr6>=.495&&k>=min,dp=dip&&!(ok&&k>=.008)&&f.r6-m.r6>DIP_REL;if(!ok&&!dp)continue;
+    const ex=!dp&&k<.008;out.push({f,st,ex,dip:dp,P:ex?EXTRA:st?STRONG:WEAK,rk:-f.dh+4*(f.tbr12-.5)-(ex?100:0),end:m.t+H4})}return out}
 // نتيجة صفقة دخلت في الساعة j0 بسعر en، ومستوياتها من base (سعر الإشارة للمتأخرة، وسعر الدخول للجديدة)
 function result(A,g,j0,en,base,hold){const {P,f}=g,t1=base+P.t1*f.atr,t2=base+P.t2*f.atr;let stop=base-STOP*f.atr,left=1,got=0,hit=false;
   for(let j=j0;j<A.n;j++){if(A.l[j]<=stop)return {r:got+left*net(Math.min(stop,A.o[j]),en)-1,tx:A.t0+(j+1)*H1};
     if(P.part&&!hit&&A.h[j]>=t1){got+=P.part*net(Math.max(t1,A.o[j]),en);left-=P.part;hit=true;stop=Math.max(stop,base+P.be*f.atr)}
     if((hit||!P.part)&&A.h[j]>=t2)return {r:got+left*net(Math.max(t2,A.o[j]),en)-1,tx:A.t0+(j+1)*H1};
     if(j-j0+1>=hold)return {r:got+left*net(A.c[j],en)-1,tx:A.t0+(j+1)*H1}}return null}
-function sim(M,z,hours,lateH,from,to){const SG=surge(z),a=Date.parse(from),b=Date.parse(to),sig=M.map(m=>m?{end:m.t+H4,g:signals(m)}:null),pos={},cool={},q={BTC:0,ETH:0},fast=[],rs=[];let cash=1,last=1,pk=1,dd=0,k=0,late=0;
+function sim(M,z,hours,lateH,from,to,useDip=true){const SG=surge(z),a=Date.parse(from),b=Date.parse(to),sig=M.map(m=>m?{end:m.t+H4,g:signals(m,useDip)}:null),pos={},cool={},q={BTC:0,ETH:0},fast=[],rs=[];let cash=1,last=1,pk=1,dd=0,k=0,late=0;
   const px=(s,t)=>{const A=X[s];return A.c[Math.max(0,Math.min(Math.round((t-A.t0)/H1)-1,A.n-1))]};
   for(let t=a;t<b&&t<=X.BTC.t0+X.BTC.n*H1;t+=H1){while(k+1<sig.length&&(!sig[k+1]||sig[k+1].end<=t))k++;
     for(const s in pos)if(pos[s].tx<=t){const p=pos[s];cash+=p.amt*(1+p.r);fast.push(p.r*100);cool[s]=t+(p.r<-.015?24:8)*H1;delete pos[s]}
@@ -36,7 +37,7 @@ function sim(M,z,hours,lateH,from,to){const SG=surge(z),a=Date.parse(from),b=Dat
   const n=rs.length;return {cagr:(last**(365.25/n)-1)*100,dd:dd*100,n:fast.length,late,win:fast.filter(x=>x>0).length/fast.length*100,avg:fast.reduce((x,y)=>x+y,0)/fast.length}}
 module.exports={sim,signals,SCHED};
 if(require.main===module)(async()=>{const z=await premium(),M=market(z),s=r=>`${r.cagr.toFixed(1)}% سنوياً · تراجع ${r.dd.toFixed(0)}% · ${r.n} صفقة (${r.late} متأخرة) · ربح ${r.win.toFixed(0)}% · متوسط ${r.avg.toFixed(2)}%`,out={};
-  for(const w of [['2019-03-15','2022-01-01'],['2022-01-01','2027-01-01']]){console.log('\n'+w.join(' → ')+' · إزاحة '+(process.env.OFF||0));const T=[0,0];
-    for(const n in SCHED){const A=sim(M,z,SCHED[n],4,...w),B=sim(M,z,SCHED[n],LATE_H,...w);T[0]+=A.cagr/5;T[1]+=B.cagr/5;console.log(n.padEnd(12),'\n   قبل:',s(A),'\n   بعد:',s(B));out[w[0]+n]=[A,B]}
+  for(const w of [['2019-03-15','2022-01-01'],['2022-01-01','2027-01-01']]){console.log('\n'+w.join(' → ')+' · إزاحة '+(process.env.OFF||0));const T=[0,0,0];
+    for(const n in SCHED){const A=sim(M,z,SCHED[n],4,...w,false),B=sim(M,z,SCHED[n],LATE_H,...w,false),C=sim(M,z,SCHED[n],LATE_H,...w);T[0]+=A.cagr/5;T[1]+=B.cagr/5;T[2]+=C.cagr/5;console.log(n.padEnd(12),'\n   أ:',s(A),'\n   ب:',s(B),'\n   ج:',s(C));out[w[0]+n]=[A,B,C]}
     console.log('المتوسط:',T.map(x=>x.toFixed(1)+'%').join(' → '))}
   if(process.env.OUT)require('fs').writeFileSync(process.env.OUT,JSON.stringify(out))})();
