@@ -30,10 +30,11 @@ const CORE_SHARE = Math.min(0.8, Math.max(0, Number(process.env.CORE_SHARE ?? 0.
 const MAX_POS = Math.min(10, Math.max(1, Number(process.env.MAX_POS || 5) || 5));
 const MAX_DD_PCT = Math.min(50, Math.max(3, Number(process.env.MAX_DD_PCT || 15) || 15));
 const COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v7). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
+// قوة الإشارة (v8). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3; // st = 3 للصفقة الصغيرة الإضافية
-const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء الهبطة: السوق نزل 7% أو أكثر خلال 24 ساعة وعلاوة Coinbase قوية جداً. حجم وخروج القوية (الشرح في index.html)
+const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء الهبطة: السوق نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً أو القوة 2. حجم وخروج القوية (الشرح في index.html)
+// m.mid: القوة 1 من علاوة Coinbase وحدها وبدرجة متوسطة (Z بين 0.75 و1.25): إشاراتها st = 3 صغيرة
 // GitHub لا يشغّل البوت كل ساعة فعلياً، فقد تفوته شمعة. الإشارة القوية من شمعة فاتته تبقى صالحة 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2% (نفس قاعدة الموقع)
 const LATE_H = 12, DRIFT_MAX = 0.022;
 const REB_MIN = -0.25; // st = 5 ارتداد: بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم وخروج العادية (الشرح في index.html)
@@ -286,7 +287,8 @@ function snapshot4h(P, b4, coreData) {
     st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
   };
   m.weakBlock = m.st === 0 && perp != null && perp < PERP_MIN; // سوق عادي والمتداولون يخرجون: لا نشتري
-  m.dip = pz >= DIP_Z && m.r6 <= DIP_MIN;
+  m.dip = (pz >= DIP_Z || m.st === 2) && m.r6 <= DIP_MIN;
+  m.mid = m.st === 1 && pz >= PREM_MIN && pz < DIP_Z;
   m.reb = m.st === 0 && m.r42 <= REB_MIN;
   m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
@@ -500,7 +502,7 @@ async function fetchIntel() {
 }
 
 (async () => {
-  console.log(`=== Bybit Quant Spot Bot v7 (signal strength + dip + rebound) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
+  console.log(`=== Bybit Quant Spot Bot v8 (signal strength + dip + rebound) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
   const st = loadState();
   if (!st.cool) st.cool = {};
   if (!st.coolLoss) st.coolLoss = {};
@@ -701,7 +703,7 @@ async function fetchIntel() {
       continue;
     }
     const full = Object.keys(AGENTS).filter(k => AGENTS[k](q));
-    candidates.push({ s, q, ex: !q.dip && !q.reb && q.alpha < ALPHA_MIN, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
+    candidates.push({ s, q, ex: !q.dip && !q.reb && (q.alpha < ALPHA_MIN || snap.m.mid), by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
   }
   // الإشارات القوية من الشمعات التي فاتت البوت منذ آخر تشغيل
   if (isNew4h) for (const s of snap.order) {
@@ -716,7 +718,7 @@ async function fetchIntel() {
       if (!q || (!q.dip && !q.reb && (!q.qual || q.alpha < sn.m.minAlpha))) continue;
       const lo = q.c4 - q.atr4 * STOP_ATR, hi = q.c4 + q.atr4 * (q.reb ? WEAK.tp1ATR : STRONG.tpATR), px = pxOf(s);
       const alive = px > lo + 0.3 * q.atr4 && px < hi && px / q.c4 - 1 <= DRIFT_MAX && !P[s].K.some(k => k[0] >= b4 + 144e5 && (k[3] <= lo || k[2] >= hi));
-      if ((sn.m.st > 0 || q.reb) && alive) candidates.push({ s, q, ex: !q.dip && !q.reb && q.alpha < ALPHA_MIN, by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
+      if ((sn.m.st > 0 || q.reb) && alive) candidates.push({ s, q, ex: !q.dip && !q.reb && (q.alpha < ALPHA_MIN || sn.m.mid), by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
       break;
     }
   }

@@ -12,13 +12,14 @@ const COINS = [
   'ALGO','HBAR','GRT','SUI','APT','ARB','OP','RENDER','FET','ICP','FIL','VET','STX','SEI'
 ];
 const START = 500, FEE = 0.001, SLIP = 0.0005, MAXPOS = 4, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v7): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد الحجم والهدف والمدة لكل الوكلاء والفريق.
+// قوة الإشارة (v8): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد الحجم والهدف والمدة لكل الوكلاء والفريق.
 // نفس الأرقام في index.html وtools/bybit-bot.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75;
 // v5: PERP_MIN حد علاوة العقود الدائمة للإشارة العادية. EXTRA_*: بالسوق القوي بعد تراجع (أقل من نصف العملات فوق EMA50) نقبل درجة 6 إلى 8 بحجم صغير وبحد أقصى 3 صفقات (st = 3)
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3;
-// v6 شراء الهبطة (st = 4): متوسط العملات نزل 7% أو أكثر خلال 24 ساعة وعلاوة Coinbase قوية جداً. حجم وخروج القوية، بلا شرط شمعة خضراء ولا درجة إشارة. DIP_REL: لا نشتري عملة انهارت وحدها
+// v6 شراء الهبطة (st = 4): متوسط العملات نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً أو القوة 2 (v8). حجم وخروج القوية، بلا شرط شمعة خضراء ولا درجة إشارة. DIP_REL: لا نشتري عملة انهارت وحدها
 const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15;
+// v8 (m.mid): القوة 1 من علاوة Coinbase وحدها وبدرجة متوسطة (Z بين 0.75 و1.25). كانت أضعف فئة، فإشاراتها st = 3 بحجم EXTRA_SIZE وضمن حد EXTRA_MAX للفريق
 // v7 ارتداد (st = 5): بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم وخروج العادية، بلا شرط شمعة خضراء ولا درجة إشارة (الشرح في index.html)
 const REB_MIN = -0.25;
 const STOP_ATR = 2.8, WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
@@ -188,7 +189,8 @@ function snapshot4h(P, b4, coreFile) {
     st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
   };
   m.weakBlock = m.st === 0 && perp != null && perp < PERP_MIN; // سوق عادي والمتداولون يخرجون: لا نشتري
-  m.dip = pz >= DIP_Z && m.r6 <= DIP_MIN;
+  m.dip = (pz >= DIP_Z || m.st === 2) && m.r6 <= DIP_MIN;
+  m.mid = m.st === 1 && pz >= PREM_MIN && pz < DIP_Z;
   m.reb = m.st === 0 && m.r42 <= REB_MIN;
   m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
@@ -244,7 +246,7 @@ const AGENTS = {
   },
   meanrev: {
     name: 'ارتداد استنزاف السيولة',
-    desc: 'يشتري انعكاس شمعة 4س بعد موجات تصفية السوق، وهبطة السوق 7% مع طلب أمريكي قوي، ونزول السوق 25% خلال أسبوع. الحجم والهدف حسب قوة السوق',
+    desc: 'يشتري انعكاس شمعة 4س بعد موجات تصفية السوق، وهبطة السوق 7% بالسوق القوي، ونزول السوق 25% خلال أسبوع. الحجم والهدف حسب قوة السوق',
     entry: q => q.mk || q.baseQual && q.bos && (q.flushSetup || (q.m.r12 < -0.020 && (q.r12 < -0.07 || q.r18 < -0.09) && q.m.vt >= 1.08)) && q.alpha >= 0.0085
   },
   breakout: {
@@ -375,11 +377,11 @@ function step(st, P, t, coreFile, intelFile) {
         if (isTrap(s)) continue;
         const q = snap.Q[s];
         if (!q || !def.entry(q)) continue;
-        const amt = Math.min(A.cash, eqNow / mPos * planOf(snap.m.st).size); if (amt < 15) continue;
+        const small = snap.m.mid && !q.mk, amt = Math.min(A.cash, eqNow / mPos * (small ? EXTRA_SIZE : planOf(snap.m.st).size)); if (amt < 15) continue;
         const e = px(s) * (1 + SLIP), a = q.atr4;
         if ((a * STOP_ATR) / e < 0.006) continue;
         A.cash -= amt;
-        A.pos[s] = openPos(e, amt, a, q.dip ? 4 : q.reb ? 5 : snap.m.st, t);
+        A.pos[s] = openPos(e, amt, a, q.dip ? 4 : q.reb ? 5 : small ? 3 : snap.m.st, t);
       }
     }
     let eq = A.cash; for (const s in A.pos) eq += A.pos[s].q * (s in I ? px(s) : A.pos[s].e);
@@ -453,7 +455,7 @@ function step(st, P, t, coreFile, intelFile) {
         const q = snap.Q[s];
         if (!q || (!q.mk && (!q.qual || q.alpha < snap.m.minAlpha))) continue;
         const full = Object.keys(AGENTS).filter(k => AGENTS[k].entry(q));
-        qual.push({ s, q, ex: !q.mk && q.alpha < ALPHA_MIN, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
+        qual.push({ s, q, ex: !q.mk && (q.alpha < ALPHA_MIN || snap.m.mid), by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
       }
       qual.sort((a, b) => a.ex - b.ex); // الإشارات الأساسية أولاً ثم الصغيرة
       let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);

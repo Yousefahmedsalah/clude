@@ -1521,20 +1521,21 @@ function setupNewsAuto(){
 /* ============ مركز التوصيات الكمي (Garman-Klass + Residual Alpha + Variance Ratio + 4h Micro-BOS) ============ */
 const RC={prev:null,first:true};
 const ALPHA_MIN=0.008,VOL_RANK_MAX=.67,DRIFT_MAX=0.022,TBR6_MIN=.495,STOP_ATR=2.8;
-/* قوة الإشارة (v7): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد المبلغ والهدف والمدة. نفس الأرقام في tools/backtest/plan.js وtools/agents.js وtools/bybit-bot.js، فغيّرها في الأربعة معاً */
+/* قوة الإشارة (v8): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد المبلغ والهدف والمدة. نفس الأرقام في tools/backtest/plan.js وtools/agents.js وtools/bybit-bot.js، فغيّرها في الأربعة معاً */
 const BTC30_MIN=.10,PREM_MIN=.75,WEAK_SLOT=.33,STR_AR=['عادية','قوية','قوية جداً','مساندة','هبطة','ارتداد'];
 const EXITS=[{t1:2,t2:3.1,be:.3,h:72},{t1:3.5,h:96},{t1:3.5,h:96},{t1:3.5,h:96},{t1:3.5,h:96},{t1:2,t2:3.1,be:.3,h:72}];
 /* v5: PERP_MIN: السوق العادي لا نشتري فيه إذا هبطت علاوة العقود الدائمة عن معتادها بأكثر من 1.5 نقطة أساس (المتداولون يخرجون). EXTRA_*: بالسوق القوي بعد تراجع (أقل من نصف العملات فوق EMA50) نقبل أيضاً درجة 6 إلى 8 كإشارة «مساندة» صغيرة، بحد أقصى 3 */
 const PERP_MIN=-1.5,EXTRA_MIN=.006,EXTRA_B50=.5,EXTRA_MAX=3;
-/* v6 شراء الهبطة (str=4): متوسط العملات نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً (Z ≥ 1.25، نفس حد القفزة في tools/core.js). نشتري الأبعد عن قمة 30 يوماً بحجم وخروج القوية، بلا شرط شمعة خضراء ولا درجة إشارة.
+/* v6 شراء الهبطة (str=4): متوسط العملات نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً (Z ≥ 1.25، نفس حد القفزة في tools/core.js) أو السوق قوي جداً (القوة 2، أضيفت في v8). نشتري الأبعد عن قمة 30 يوماً بحجم وخروج القوية، بلا شرط شمعة خضراء ولا درجة إشارة.
    DIP_REL: لا نشتري عملة نزلت أكثر من المتوسط بـ15 نقطة (انهيار خاص بها) */
 const DIP_Z=1.25,DIP_MIN=-.07,DIP_REL=-.15;
+/* v8 (sn.mid): القوة 1 من علاوة Coinbase وحدها وبدرجة متوسطة (Z بين 0.75 و1.25). كانت أضعف فئة بين «القوية» (ربحت 42% وخسرت بالمتوسط)، فصارت إشاراتها «مساندة» (str=3) بمبلغ صغير وضمن حد الثلاث */
 /* v7 ارتداد (str=5): بالسوق العادي (القوة 0)، متوسط العملات نزل 25% أو أكثر خلال 7 أيام (42 شمعة). نشتري الأبعد عن قمة 30 يوماً بحجم وخروج العادية، بلا شرط شمعة خضراء ولا درجة إشارة ولا علاوة عقود. بالسوق القوي نفس القاعدة أضرّت بالنتيجة */
 const REB_MIN=-.25,weakPlan=s=>s===0||s===5;
 /* LATE_H: الإشارة القوية تبقى صالحة 12 ساعة بعد إغلاق شمعتها (كانت تختفي بعد 4)، ما دام السعر لم يلمس وقفها ولا هدفها ولم يرتفع أكثر من DRIFT_MAX. وقفها وهدفها من سعر الإشارة. نفس القاعدة في tools/bybit-bot.js. الاختبار: tools/backtest/late.js */
 const LATE_H=12,hrsAr=n=>n<=1?'ساعة':n===2?'ساعتين':n<=10?n+' ساعات':n+' ساعة';
-/* سجل الخطة من tools/backtest/plan.js (28 عملة، برسوم وانزلاق). n/win/avg/pf للصفقات السريعة منذ 2022، وst نفسها حسب القوة (عادية، قوية، قوية جداً، مساندة، هبطة، ارتداد)، وold لقواعد v6. rows: السنة، صفقات، ربحت %، عائد v6، عائد v7. حدّثه عند أي تغيير في الشروط */
-const REC_HIST={"upd":"2026-12-28","n":603,"win":62.7,"avg":2.01,"pf":1.82,"cagr":70,"dd":24,"cagr8y":109,"dd8y":40,"st":[{"n":286,"win":60.1,"avg":0.58},{"n":99,"win":55.6,"avg":1.7},{"n":48,"win":58.3,"avg":1.79},{"n":61,"win":65.6,"avg":1.5},{"n":31,"win":87.1,"avg":11.14},{"n":78,"win":71.8,"avg":4.54}],"st8y":[{"n":351,"win":58.4,"avg":0.39},{"n":163,"win":56.4,"avg":1.46},{"n":79,"win":60.8,"avg":2.79},{"n":84,"win":61.9,"avg":1.13},{"n":77,"win":79.2,"avg":10.16},{"n":105,"win":67.6,"avg":2.77}],"old":{"n":555,"win":62.3,"avg":1.9,"pf":1.85,"cagr":66,"dd":26,"cagr8y":106,"dd8y":34},"core":{"n":66,"win":42,"avg":5.9},"rows":[["2019*",63,60.3,31,32.8],["2020",70,67.1,304.7,304.7],["2021",119,53.8,312.1,310.3],["2022",143,61.5,18.7,16.5],["2023",88,70.5,138.4,138.4],["2024",107,53.3,69.5,79],["2025",135,65.2,86.5,96.8],["2026",134,63.4,42.2,45.9]]};
+/* سجل الخطة من tools/backtest/plan.js (28 عملة، برسوم وانزلاق). n/win/avg/pf للصفقات السريعة منذ 2022، وst نفسها حسب القوة (عادية، قوية، قوية جداً، مساندة، هبطة، ارتداد، مساندة بعلاوة متوسطة)، وold لقواعد v7. rows: السنة، صفقات، ربحت %، عائد v7، عائد v8. حدّثه عند أي تغيير في الشروط */
+const REC_HIST={"upd":"2026-12-28","n":607,"win":62.9,"avg":2.04,"pf":1.83,"cagr":74,"dd":24,"cagr8y":121,"dd8y":40,"st":[{"n":290,"win":59.7,"avg":0.55},{"n":67,"win":62.7,"avg":2.74},{"n":47,"win":57.4,"avg":1.62},{"n":39,"win":69.2,"avg":1.46},{"n":39,"win":89.7,"avg":10.3},{"n":78,"win":71.8,"avg":4.54},{"n":47,"win":46.8,"avg":0.15}],"st8y":[{"n":355,"win":58,"avg":0.36},{"n":124,"win":61.3,"avg":2.33},{"n":76,"win":61.8,"avg":2.96},{"n":57,"win":59.6,"avg":0.16},{"n":95,"win":82.1,"avg":9.74},{"n":105,"win":67.6,"avg":2.77},{"n":63,"win":52.4,"avg":1.13}],"old":{"n":603,"win":62.7,"avg":2.01,"pf":1.82,"cagr":70,"dd":24,"cagr8y":109,"dd8y":40},"core":{"n":66,"win":42,"avg":5.9},"rows":[["2019*",65,61.5,32.8,41.6],["2020",76,67.1,304.7,335.1],["2021",123,56.9,310.3,388.1],["2022",142,62,16.5,13.8],["2023",88,69.3,138.4,152.5],["2024",106,53.8,79,82.9],["2025",142,64.8,96.8,96.1],["2026",133,64.7,45.9,56.2]]};
 const QM_CACHE={sig:'',m:null,bySym:new Map()};
 /* الجزء الأساسي: احتفظ بـ BTC وETH فقط حين يكون إغلاقهما اليومي (00:00 UTC) فوق متوسط 50 يوماً، بهامش 1% لتقليل الإشارات الكاذبة. الاختبار: tools/backtest/plan.js */
 const CORE_SYMS=['BTC','ETH'],COREC={d:null,busy:false,err:0,at:0};
@@ -1562,7 +1563,7 @@ function premZ(m=QM_CACHE.m){const p=COREC.d&&COREC.d.prem;if(!p||!m)return null
 /* علاوة العقود الدائمة (OKX، قراءة فقط): وسيط العملات لمتوسط 24 ساعة ناقص متوسط 7 أيام. قديمة أكثر من 24 ساعة = محايدة */
 function perpNow(m=QM_CACHE.m){const p=COREC.d&&COREC.d.perp;return p&&m&&isFinite(p.med)&&Math.abs(m.t-p.t)<=dayMs?+p.med:null}
 /* قوة السوق الآن: صعود BTC خلال 30 يوماً (180 شمعة 4 ساعات مغلقة) وعلاوة Coinbase. لو البيانات ناقصة فالشرط غير متحقق */
-function strengthNow(m=quantMarket().m){const b=m?m.b180:null,z=premZ(m),bOk=b!=null&&b>=BTC30_MIN,zOk=z!=null&&z>=PREM_MIN,n=(bOk?1:0)+(zOk?1:0),pp=perpNow(m);return {n,b,z,bOk,zOk,pp,ppOk:pp==null||pp>=PERP_MIN,weakBlock:n===0&&pp!=null&&pp<PERP_MIN,dip:z!=null&&z>=DIP_Z&&!!m&&m.r6<=DIP_MIN,r6:m?m.r6:null,reb:n===0&&!!m&&m.r42<=REB_MIN,r42:m?m.r42:null,minA:n>0&&m&&m.b50<EXTRA_B50?EXTRA_MIN:ALPHA_MIN}}
+function strengthNow(m=quantMarket().m){const b=m?m.b180:null,z=premZ(m),bOk=b!=null&&b>=BTC30_MIN,zOk=z!=null&&z>=PREM_MIN,n=(bOk?1:0)+(zOk?1:0),pp=perpNow(m);return {n,b,z,bOk,zOk,pp,ppOk:pp==null||pp>=PERP_MIN,weakBlock:n===0&&pp!=null&&pp<PERP_MIN,mid:zOk&&!bOk&&z<DIP_Z,dip:(n===2||(z!=null&&z>=DIP_Z))&&!!m&&m.r6<=DIP_MIN,r6:m?m.r6:null,reb:n===0&&!!m&&m.r42<=REB_MIN,r42:m?m.r42:null,minA:n>0&&m&&m.b50<EXTRA_B50?EXTRA_MIN:ALPHA_MIN}}
 const strTxt=(v,k,d)=>v==null?'غير متاح':(v>0?'+':'')+(v*(k||1)).toFixed(d)+(k===100?'%':'');
 function recEvents(sym){const now=Date.now();return S.events.filter(e=>(e.asset==='ALL'||e.asset===sym)).map(e=>{const age=(now-(e.t||evMs(e)))/dayMs;return {e,age,w:Math.abs(+e.dir)*(+e.str)*Math.pow(.5,Math.max(0,age)/5)}}).filter(x=>x.age>=-.5&&x.age<=5&&+x.e.dir!==0).sort((a,b)=>b.w-a.w).slice(0,2).map(x=>x.e)}
 function closed4hSeries(sym){
@@ -1634,8 +1635,8 @@ function quantCoin(sym,back=0){
   const tbr12=A.hasTB&&isFinite(A.tbr12[i])?A.tbr12[i]:.5;let hi30=0;for(let j=i;j>=0&&A.C[j].t>b.t-180*144e5;j--)hi30=Math.max(hi30,A.C[j].h);
   const dh=c4/hi30-1,pri=-dh+4*(tbr12-.5),sn=strengthNow(m);
   const stdOk=bullBar&&tbrOk&&!crashBlock&&!sn.weakBlock&&!idioDump&&!wild&&alpha>=sn.minA;
-  const dip=sn.dip&&resid24>DIP_REL&&!(stdOk&&alpha>=ALPHA_MIN&&A.rsi14[i]<76),reb=sn.reb&&resid24>DIP_REL,mk=dip||reb,extra=!mk&&alpha<ALPHA_MIN&&alpha>=sn.minA,str=dip?4:reb?5:extra?3:sn.n,rawOk=stdOk||mk; // mk: إشارة من حالة السوق كله، بلا شروط الشمعة والدرجة
-  const mode=dip?'شراء هبطة السوق مع طلب أمريكي قوي':reb?'ارتداد بعد نزول أسبوع حاد':flushSetup?'ارتداد استنزاف سيولة جماعي':vrLeader?'قائد زخم في طور استمرارية':alpha>=ALPHA_MIN?'تفوق كمي نسبي + تذبذب داعم':extra?'شراء بعد تراجع داخل سوق قوي':'تحت عتبة الدخول';
+  const dip=sn.dip&&resid24>DIP_REL&&!(stdOk&&alpha>=ALPHA_MIN&&A.rsi14[i]<76),reb=sn.reb&&resid24>DIP_REL,mk=dip||reb,extra=!mk&&alpha>=sn.minA&&(alpha<ALPHA_MIN||sn.mid),str=dip?4:reb?5:extra?3:sn.n,rawOk=stdOk||mk; // mk: إشارة من حالة السوق كله، بلا شروط الشمعة والدرجة
+  const mode=dip?(sn.z>=DIP_Z?'شراء هبطة السوق مع طلب أمريكي قوي':'شراء هبطة داخل سوق قوي جداً'):reb?'ارتداد بعد نزول أسبوع حاد':flushSetup?'ارتداد استنزاف سيولة جماعي':vrLeader?'قائد زخم في طور استمرارية':alpha>=ALPHA_MIN?'تفوق كمي نسبي + تذبذب داعم':extra?'شراء بعد تراجع داخل سوق قوي':'تحت عتبة الدخول';
   // منذ إغلاق شمعة الإشارة: كم ساعة مرت، وهل لمس السعر وقفها أو هدفها (من شموع الساعة)
   const tEnd=b.t+144e5,age=(Date.now()-tEnd)/36e5,sp0=c4-STOP_ATR*atr4,tp0=c4+EXITS[str].t1*atr4;let touched=false;
   for(let j=d.base.length-1;j>=0&&d.base[j].t>=tEnd;j--)if(d.base[j].l<=sp0||d.base[j].h>=tp0){touched=true;break}
@@ -1674,7 +1675,7 @@ function mkCand(sym,row,back=0){
   }else conv=clamp(Math.round(.4*R.score+.35*K.cs+.15*K.conf*100+.1*clamp((NS.s+WS.s)*12.5,-50,50)),-100,100);
   const ev=Q&&Q.dip?[
     [true,'متوسط العملات نزل '+Math.abs(Q.sn.r6*100).toFixed(1)+'% خلال 24 ساعة'],
-    [true,'علاوة Coinbase قوية جداً ('+strTxt(Q.sn.z,1,2)+')'],
+    [true,Q.sn.z>=DIP_Z?'علاوة Coinbase قوية جداً ('+strTxt(Q.sn.z,1,2)+')':'السوق قوي جداً (2 من 2)'],
     [Q.resid24>DIP_REL,'لم تنهَر وحدها'],
     [Q.sn.bOk,'BTC طالع 10% أو أكثر خلال 30 يوماً'],
     [Q.bullBar,'آخر شمعة 4 ساعات خضراء'],
@@ -1736,7 +1737,7 @@ function buildRecs(){
   const LM=limits(),P=pfAnalyze(),cash=+S.pf.cash||0,hyp=!(P.total>0),capital=P.total>0?P.total:LM.cap;
   const held=new Map(P.rows.map(r=>[r.p.sym,r])),cands=[];
   for(const sym of Object.keys(S.data)){const o=mkCand(sym,held.get(sym));if(o)cands.push(o)}
-  const hOnly=halOnly(),okH=o=>!hOnly||['sc','dis'].includes(halOf(o.sym)),SN=strengthNow(),slot0=slotPct(LM,SN.n);
+  const hOnly=halOnly(),okH=o=>!hOnly||['sc','dis'].includes(halOf(o.sym)),SN=strengthNow(),slot0=slotPct(LM,SN.mid?3:SN.n);
   // الجزء الأساسي: حصة ثابتة لـ BTC وETH، كل واحدة إما داخل بنصيبها أو كاش. يعاد الضبط فقط إذا ابتعد الوزن أكثر من خُمس النصيب
   const coreCap=capital*LM.core/100,core=!(LM.core>0)?[]:CORE_SYMS.filter(s=>S.data[s]&&!LM.block.has(s)&&okH({sym:s})).map(s=>{const st=coreState(s);if(!st)return null;const row=held.get(s),have=row?row.val:0,target=st.on?coreCap/2:0,diff=target-have;const want=Math.abs(diff)<coreCap/10&&!(target===0&&have>0)?0:diff;return {sym:s,st,row,have,target,want,diff:want}}).filter(Boolean);
   // النقد المحجوز للجزء الأساسي: نصيبه الناقص كاملاً، وإن كانت المحفظة ممتلئة بعملات أخرى فنسبته من النقد المتاح فقط
@@ -1793,7 +1794,7 @@ function recBar(o){return h('div',{class:'row',style:'gap:6px;flex-wrap:wrap;mar
 function recWhy(o){
   const L=[],Q=o.Q;
   if(Q&&Q.dip){
-    L.push('شراء هبطة: متوسط العملات نزل '+Math.abs(Q.sn.r6*100).toFixed(1)+'% خلال 24 ساعة (الحد 7%)، والمستثمر الأمريكي يشتري بقوة: علاوة Coinbase '+strTxt(Q.sn.z,1,2)+' (الحد +'+DIP_Z+'). في الاختبار ارتد السوق بعد 28 موجة كهذه من 33 منذ 2019.');
+    L.push('شراء هبطة: متوسط العملات نزل '+Math.abs(Q.sn.r6*100).toFixed(1)+'% خلال 24 ساعة (الحد 7%)، '+(Q.sn.z>=DIP_Z?'والمستثمر الأمريكي يشتري بقوة: علاوة Coinbase '+strTxt(Q.sn.z,1,2)+' (الحد +'+DIP_Z+')':'والسوق قبلها قوي جداً: BTC طالع '+strTxt(Q.sn.b,100,1)+' خلال 30 يوماً وعلاوة Coinbase '+strTxt(Q.sn.z,1,2))+'. في الاختبار ارتد السوق بعد 42 موجة كهذه من 49 منذ 2019، و47 من 54 على 239 عملة أخرى.');
     L.push('السعر تحت قمة 30 يوماً بنسبة '+(-Q.dh*100).toFixed(1)+'%، والشراء الفوري '+(Q.tbr12*100).toFixed(1)+'% آخر 48 ساعة. العملة الأبعد عن قمتها كان ارتدادها أقوى، فتأتي أولاً.');
     L.push('العملة نزلت '+Math.abs(Q.r6*100).toFixed(1)+'% مقابل '+Math.abs(Q.sn.r6*100).toFixed(1)+'% لمتوسط السوق، يعني هبوطها مع السوق وليس انهياراً خاصاً بها.');
   }else if(Q&&Q.reb){
@@ -1802,7 +1803,7 @@ function recWhy(o){
     L.push('خلال 24 ساعة: العملة '+strTxt(Q.r6,100,1)+' ومتوسط السوق '+strTxt(Q.m.r6,100,1)+'، يعني ليست منهارة وحدها.');
     L.push('السوق لسا ضعيف (BTC خلال 30 يوماً '+strTxt(Q.sn.b,100,1)+')، لذلك المبلغ صغير: ثلث مبلغ القوية.');
   }else if(Q){
-    L.push((Q.str===3?'إشارة مساندة صغيرة: السوق '+STR_AR[Q.sn.n]+' ('+Q.sn.n+' من 2) لكنه بعد تراجع ('+Math.round(Q.m.b50*100)+'% فقط من العملات فوق متوسطها القصير). BTC خلال 30 يوماً ':'قوة السوق وقت الإشارة: '+STR_AR[Q.str]+' ('+Q.str+' من 2). BTC خلال 30 يوماً ')+strTxt(Q.sn.b,100,1)+'، وعلاوة Coinbase '+strTxt(Q.sn.z,1,2)+' (المطلوب +10% و+0.75).');
+    L.push((Q.str===3&&Q.sn.mid?'إشارة مساندة صغيرة: قوة السوق من شرط واحد وبدرجة متوسطة (علاوة Coinbase تحت +'+DIP_Z+')، وإشارات كهذه أضعف نوع عندنا ومتوسطها قريب من الصفر. BTC خلال 30 يوماً ':Q.str===3?'إشارة مساندة صغيرة: السوق '+STR_AR[Q.sn.n]+' ('+Q.sn.n+' من 2) لكنه بعد تراجع ('+Math.round(Q.m.b50*100)+'% فقط من العملات فوق متوسطها القصير). BTC خلال 30 يوماً ':'قوة السوق وقت الإشارة: '+STR_AR[Q.str]+' ('+Q.str+' من 2). BTC خلال 30 يوماً ')+strTxt(Q.sn.b,100,1)+'، وعلاوة Coinbase '+strTxt(Q.sn.z,1,2)+' (المطلوب +10% و+0.75).');
     L.push('درجة الإشارة '+(Q.alpha*1000).toFixed(1)+' (الحد '+(Q.minA*1000).toFixed(0)+') · النمط: '+Q.mode+'.');
     L.push('السعر تحت قمة 30 يوماً بنسبة '+(-Q.dh*100).toFixed(1)+'%، والشراء الفوري '+(Q.tbr6*100).toFixed(1)+'% آخر 24 ساعة و'+(Q.tbr12*100).toFixed(1)+'% آخر 48 ساعة. كلما زاد الاثنان تقدّمت في الترتيب.');
     L.push('تذبذبها أهدأ من '+Math.round((1-Q.volRank)*100)+'% من العملات · الشموع الخضراء في السوق '+Math.round(Q.m.bullBreadth*100)+'% · تذبذب السوق '+Q.m.vt.toFixed(2)+'× من معتاده.');
@@ -1832,7 +1833,9 @@ const MCC=new Map();
 // اختير على 2019-2022 (267 عملة) وفُحص على 2023-2026: قدّر وصول الهدف 32% وتحقق 35%، وقدّر الوقف 26% وتحقق 24%
 const STR_DRIFT=[0,.025,.025,.025,.025,0];
 // «هبطة» و«ارتداد»: المحاكاة من تذبذب عادي لا تناسبهما، فنعرض ما حدث فعلاً لصفقاتهما 2019-2026 (28 عملة + 239 عملة أخرى، 4 توقيتات للشمعة). win: نسبة الرابح من التي خرجت بالوقت
-const DIP_ODDS={pT1:.25,pStop:.11,pNone:.64,win:.74,ev:.36},REB_ODDS={pT1:.50,pT2:.24,pStop:.11,pNone:.39,win:.48,ev:.24};
+const DIP_ODDS={pT1:.26,pStop:.10,pNone:.64,win:.73,ev:.38},REB_ODDS={pT1:.50,pT2:.24,pStop:.11,pNone:.39,win:.48,ev:.24},
+// مساندة بعلاوة متوسطة (sn.mid): 680 صفقة فعلية بنفس الطريقة، متوسطها قريب من الصفر
+MID_ODDS={pT1:.23,pStop:.32,pNone:.45,win:.48,ev:-.08};
 function mcProb(sym,entry,stop,tg,hours,sp,opt={}){
   const d=S.data[sym];if(!d||!(entry>stop)||!tg.length)return null;const b=d.base,n=b.length;if(n<300)return null;
   const key=sym+'|'+[entry,stop,...tg].map(x=>(+x).toPrecision(7)).join()+'|'+hours+'|'+(opt.str||0);const ck=MCC.get(key);if(ck&&Date.now()-ck.at<3e5)return ck.v;
@@ -1851,13 +1854,13 @@ function mcProb(sym,entry,stop,tg,hours,sp,opt={}){
     R-=fee;evs+=R;if(hit>=1)c1++;if(hit>=2)c2++;if(hit>=3)c3++;if(stopped&&hit===0)cs++;else if(hit===0)cn++}
   const v={pT1:c1/N,pT2:c2/N,pT3:c3/N,pStop:cs/N,pNone:cn/N,ev:evs/N,N,days:steps*d.baseMs/864e5,K};MCC.set(key,{at:Date.now(),v});return v}
 function probBlock(sym,entry,stop,tg,hours,sp,title,opt={}){
-  const dp=opt.str===4||opt.str===5,m=opt.str===4?DIP_ODDS:dp?REB_ODDS:mcProb(sym,entry,stop,tg,hours,sp,opt);if(!m)return null;const pc=x=>Math.round(x*100)+'%',days=hours>=48?Math.round(hours/24)+' أيام':hours+' ساعة';
+  const md=opt.str===3&&!!opt.mid,dp=opt.str===4||opt.str===5||md,m=opt.str===4?DIP_ODDS:md?MID_ODDS:dp?REB_ODDS:mcProb(sym,entry,stop,tg,hours,sp,opt);if(!m)return null;const pc=x=>Math.round(x*100)+'%',days=hours>=48?Math.round(hours/24)+' أيام':hours+' ساعة';
   const seg=(w,col)=>h('div',{style:'width:'+Math.max(0,w*100)+'%;background:'+col+';height:10px'});
   return h('div',{style:'margin-top:12px'},h('h4',null,title||'الاحتمالات'),
     h('div',{style:'display:flex;border-radius:5px;overflow:hidden;background:var(--line,#2a3a55);margin:6px 0'},seg(m.pT1,'var(--up)'),seg(m.pNone,'#5b6b86'),seg(m.pStop,'var(--dn)')),
     h('div',{class:'small',style:'line-height:1.8'},'خلال '+days+': وصول الهدف الأول قبل الوقف ',h('b',{class:'up'},pc(m.pT1)),' · ضرب الوقف أولاً ',h('b',{class:'dn'},pc(m.pStop)),' · لا هذا ولا ذاك ',h('b',null,pc(m.pNone)),(dp?' (بيع بعد انتهاء المدة، و'+pc(m.win)+' منها رابحة)':''),(tg.length>1?' · وصول الهدف الثاني '+pc(m.pT2):'')),
     h('div',{class:'small'},'متوسط النتيجة لكل صفقة من هذا النوع: ',h('b',{class:'mono '+(m.ev>=0?'up':'dn')},(m.ev>=0?'+':'')+m.ev.toFixed(2)+' R'),' بعد الرسوم (R = مبلغ المخاطرة حتى الوقف).'),
-    dp?h('div',{class:'muted small'},'هذه نتائج فعلية لإشارات «'+STR_AR[opt.str]+'» من 2019 إلى 2026، على عملاتنا وعلى 239 عملة أخرى. جاءت في نحو '+(opt.str===4?33:22)+' موجة هبوط فقط، فالهامش واسع، وليست ضماناً.'):h('div',{class:'muted small'},'محاكاة '+m.N.toLocaleString('en')+' مساراً من تذبذب هذه العملة الفعلي في آخر '+Math.round(m.K/24)+' يوماً'+(opt.str?'، مع ميل صاعد صغير قِسناه من الإشارات القوية السابقة':'، بدون افتراض اتجاه')+'. تقدير إحصائي وليس ضماناً. '+(opt.str?'فحصناه على 2,157 إشارة قوية (2019-2026): قدّر وصول الهدف 30% وتحقق 31%.':opt.str===0?'فحصناه على 1,945 إشارة عادية (2019-2026): قدّر وصول الهدف الأول 40% وتحقق 35%، فاعتبره متفائلاً قليلاً.':'فحصناه على 6,241 حالة تاريخية: قدّر وصول الهدف الأول بنحو 35% وتحقق فعلياً 31%، فاعتبره متفائلاً قليلاً.')))}
+    md?h('div',{class:'muted small'},'هذه نتائج فعلية لإشارات العلاوة المتوسطة من 2019 إلى 2026، على عملاتنا وعلى 239 عملة أخرى. متوسطها قريب من الصفر أو أقل بقليل، فتخطيها لا يضيّع عليك شيئاً.'):dp?h('div',{class:'muted small'},'هذه نتائج فعلية لإشارات «'+STR_AR[opt.str]+'» من 2019 إلى 2026، على عملاتنا وعلى 239 عملة أخرى. جاءت في نحو '+(opt.str===4?50:22)+' موجة هبوط فقط، فالهامش واسع، وليست ضماناً.'):h('div',{class:'muted small'},'محاكاة '+m.N.toLocaleString('en')+' مساراً من تذبذب هذه العملة الفعلي في آخر '+Math.round(m.K/24)+' يوماً'+(opt.str?'، مع ميل صاعد صغير قِسناه من الإشارات القوية السابقة':'، بدون افتراض اتجاه')+'. تقدير إحصائي وليس ضماناً. '+(opt.str?'فحصناه على 2,157 إشارة قوية (2019-2026): قدّر وصول الهدف 30% وتحقق 31%.':opt.str===0?'فحصناه على 1,945 إشارة عادية (2019-2026): قدّر وصول الهدف الأول 40% وتحقق 35%، فاعتبره متفائلاً قليلاً.':'فحصناه على 6,241 حالة تاريخية: قدّر وصول الهدف الأول بنحو 35% وتحقق فعلياً 31%، فاعتبره متفائلاً قليلاً.')))}
 function preflight(b,amt,B){
   const LM=limits(),L=[],ok=(t,k,x)=>L.push([k,t,x]),w=B.capital>0?((b.row?b.row.val:0)+amt)/B.capital*100:0;
   ok('حجم الصفقة','$'+fn(amt,0)+(LM.maxOrder>0?' من حد $'+LM.maxOrder:' (بلا حد أقصى)'),LM.maxOrder>0&&amt>LM.maxOrder?'d':'u');
@@ -1887,33 +1890,33 @@ function recCtx(b){
   if(rg)L.push(h('div',{class:'small'},'النطاق الإحصائي المتوقع خلال 7 أيام (من تذبذب العملة الفعلي): ',h('b',{class:'mono'},'$'+fp(rg.lo1)+' إلى $'+fp(rg.hi1)),' بنسبة 68%، و',h('b',{class:'mono'},'$'+fp(rg.lo2)+' إلى $'+fp(rg.hi2)),' بنسبة 95%. هذا قياس للتذبذب وليس توقعاً لاتجاه.'));
   return L}
 const sgn=(v,d)=>(v>0?'+':'')+(d!=null?v.toFixed(d):v)+'%';
-function strengthCard(B){const s=B.SN,LM=limits(),R=REC_HIST,$$=n=>'$'+fn(Math.max(10,B.capital*slotPct(LM,n)/100),0);
+function strengthCard(B){const s=B.SN,cur=s.mid?3:s.n,LM=limits(),R=REC_HIST,$$=n=>'$'+fn(Math.max(10,B.capital*slotPct(LM,n)/100),0);
   const ln=(ok,t,v,need)=>h('div',{class:'row small',style:'justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)'},h('span',{class:ok?'up':'muted'},(ok?'✓ ':'✗ ')+t),h('span',null,h('b',{class:'mono '+(ok?'up':'')},v),h('span',{class:'muted'},' (المطلوب '+need+')')));
   return h('section',{class:'card',style:'border-inline-start:4px solid var(--'+(s.n?'up':'mut')+')'},
-    h('div',{class:'row',style:'justify-content:space-between;gap:8px;flex-wrap:wrap'},h('h2',null,'قوة السوق الآن: '+STR_AR[s.n]+(s.dip?' + هبطة':s.reb?' + ارتداد':'')),h('span',{class:'pill '+(s.n?'u':'n')},s.n+' من 2')),
-    h('p',{class:'muted small',style:'margin:4px 0 8px'},s.dip?'السوق نزل بقوة والمستثمر الأمريكي يشتري، فإشارات «هبطة» مفتوحة الآن. فرصة نادرة، والدرجة تحدد المبلغ والهدف والمدة.':s.reb?'السوق نزل بقوة خلال أسبوع، فإشارات «ارتداد» مفتوحة الآن بمبلغ صغير.':'أي إشارة شراء الآن تأخذ هذه الدرجة، والدرجة تحدد المبلغ والهدف والمدة.'),
+    h('div',{class:'row',style:'justify-content:space-between;gap:8px;flex-wrap:wrap'},h('h2',null,'قوة السوق الآن: '+(s.mid?'متوسطة':STR_AR[s.n])+(s.dip?' + هبطة':s.reb?' + ارتداد':'')),h('span',{class:'pill '+(s.n?'u':'n')},s.n+' من 2')),
+    h('p',{class:'muted small',style:'margin:4px 0 8px'},s.dip?'السوق نزل بقوة '+(s.z>=DIP_Z?'والمستثمر الأمريكي يشتري':'بعد صعود قوي')+'، فإشارات «هبطة» مفتوحة الآن. فرصة نادرة، والدرجة تحدد المبلغ والهدف والمدة.':s.reb?'السوق نزل بقوة خلال أسبوع، فإشارات «ارتداد» مفتوحة الآن بمبلغ صغير.':s.mid?'شرط واحد متحقق وبدرجة متوسطة (علاوة Coinbase تحت +'+DIP_Z+')، فأي إشارة شراء الآن تكون «مساندة» بمبلغ صغير. هذا أضعف نوع عندنا، ومتوسطه في الاختبار قريب من الصفر.':'أي إشارة شراء الآن تأخذ هذه الدرجة، والدرجة تحدد المبلغ والهدف والمدة.'),
     ln(s.bOk,'صعود BTC خلال 30 يوماً',strTxt(s.b,100,1),'+10%'),ln(s.zOk,'علاوة Coinbase (الطلب الأمريكي)',strTxt(s.z,1,2),'+0.75'),
     ln(s.ppOk,'علاوة العقود الدائمة (للعادية فقط)',s.pp==null?'غير متاحة':strTxt(s.pp,1,1),'أعلى من '+PERP_MIN),
-    ln(s.dip,'هبطة السوق خلال 24 ساعة',strTxt(s.r6,100,1),'-7% مع علاوة Coinbase +'+DIP_Z),
+    ln(s.dip,'هبطة السوق خلال 24 ساعة',strTxt(s.r6,100,1),'-7% مع علاوة +'+DIP_Z+' أو قوة 2 من 2'),
     ln(s.reb,'نزول السوق خلال 7 أيام',strTxt(s.r42,100,1),'-25% بالسوق العادي'),
     s.weakBlock?h('p',{class:'note small',style:'margin:8px 0 0'},'الإشارات العادية موقوفة الآن. '+weakTxt(s)):null,
     h('div',{style:'overflow-x:auto;margin-top:10px'},h('table',null,h('thead',null,h('tr',null,...['القوة','المبلغ','ربحت','المتوسط','العدد'].map(x=>h('th',null,x)))),
-      h('tbody',null,...STR_AR.map((t,i)=>{const q=R.st[i];return h('tr',{style:i===s.n?'background:rgba(43,212,160,.08)':''},h('td',null,h('b',null,t),i===s.n||(i===3&&s.minA<ALPHA_MIN)||(i===4&&s.dip)||(i===5&&s.reb)?h('span',{class:'up',title:'متاحة الآن'},' ●'):null),h('td',{class:'mono'},$$(i)),h('td',{class:'mono'},Math.round(q.win)+'%'),h('td',{class:'mono up'},sgn(q.avg)),h('td',{class:'mono'},String(q.n)))})))),
-    h('p',{class:'muted small',style:'margin:8px 0 0'},'القوية وقوية جداً: هدف واحد عند +'+EXITS[1].t1+'×ATR وحتى '+EXITS[1].h+' ساعة. العادية: نصفان عند +2×ATR و+3.1×ATR وحتى 72 ساعة. المساندة: درجة 6 إلى 8 بالسوق القوي بعد تراجع، مبلغ صغير وخروج القوية. الهبطة: متوسط العملات نزل 7% أو أكثر خلال 24 ساعة وعلاوة Coinbase فوق '+DIP_Z+'، بمبلغ وخروج القوية، وتأتي نحو 5 مرات في السنة. الارتداد: السوق عادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام، بمبلغ وخروج العادية، ويأتي مرتين أو ثلاثاً في السنة. «ربحت» و«المتوسط» (للصفقة بعد الرسوم) من اختبار تاريخي منذ 2022، وليست وعداً.'))}
-function recHistNote(b){const q=REC_HIST.st[b.str],w=REC_HIST.st8y[b.str];return h('div',{class:'note',style:'margin-top:10px'},h('b',null,'سجل الإشارات من درجة «'+STR_AR[b.str]+'»: '),'ربحت '+Math.round(q.win)+'% من '+q.n+' صفقة منذ 2022 بمتوسط '+sgn(q.avg)+' للصفقة بعد الرسوم، ومنذ 2019 متوسط '+sgn(w.avg)+'.'+(b.str===4?' إشارة نادرة وعددها قليل، فالمتوسط القادم قد يكون أقل بكثير.':b.str===5?' تأتي مرتين أو ثلاثاً في السنة فقط، ومبلغها ثلث مبلغ القوية لأن السوق لسا ضعيف.':b.str===3?' درجتها أقل من القوية، لذلك مبلغها ثلث مبلغها.':b.str?'':' أفضليتها أصغر، لذلك مبلغها ثلث مبلغ القوية.'),b.late&&b.str<4?' الدخول المتأخر منذ 2022 (تقدير عادل): '+(b.str===3?'+2.0% للصفقة بعد 4 إلى 8 ساعات و+1.7% بعد 8 إلى 12، مقابل +2.0% في أول 4 ساعات.':'+1.6% للصفقة بعد 4 إلى 8 ساعات و+0.9% بعد 8 إلى 12، مقابل +1.4% في أول 4 ساعات.'):'')}
+      h('tbody',null,...STR_AR.map((t,i)=>{const md=i===3&&s.mid,q=R.st[md?6:i];return h('tr',{style:i===cur?'background:rgba(43,212,160,.08)':''},h('td',null,h('b',null,t),i===cur||(i===3&&s.minA<ALPHA_MIN)||(i===4&&s.dip)||(i===5&&s.reb)?h('span',{class:'up',title:'متاحة الآن'},' ●'):null,md?h('div',{class:'muted',style:'font-size:11px;font-weight:400'},'علاوة متوسطة'):null),h('td',{class:'mono'},$$(i)),h('td',{class:'mono'},Math.round(q.win)+'%'),h('td',{class:'mono '+(q.avg>0?'up':'dn')},sgn(q.avg)),h('td',{class:'mono'},String(q.n)))})))),
+    h('p',{class:'muted small',style:'margin:8px 0 0'},'القوية وقوية جداً: هدف واحد عند +'+EXITS[1].t1+'×ATR وحتى '+EXITS[1].h+' ساعة. العادية: نصفان عند +2×ATR و+3.1×ATR وحتى 72 ساعة. المساندة: درجة 6 إلى 8 بالسوق القوي بعد تراجع، أو أي إشارة لما تكون علاوة Coinbase متوسطة (0.75 إلى '+DIP_Z+') هي الشرط الوحيد المتحقق. مبلغها صغير وخروجها خروج القوية. الهبطة: متوسط العملات نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase فوق '+DIP_Z+' أو السوق قوي جداً. مبلغها وخروجها مثل القوية، وتأتي نحو 6 مرات في السنة. الارتداد: السوق عادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام، بمبلغ وخروج العادية، ويأتي مرتين أو ثلاثاً في السنة. «ربحت» و«المتوسط» (للصفقة بعد الرسوم) من اختبار تاريخي منذ 2022، وليست وعداً.'))}
+function recHistNote(b){const md=b.str===3&&b.Q.sn.mid,q=REC_HIST.st[md?6:b.str],w=REC_HIST.st8y[md?6:b.str];return h('div',{class:'note',style:'margin-top:10px'},h('b',null,'سجل الإشارات من درجة «'+STR_AR[b.str]+(md?' بعلاوة متوسطة':'')+'»: '),'ربحت '+Math.round(q.win)+'% من '+q.n+' صفقة منذ 2022 بمتوسط '+sgn(q.avg)+' للصفقة بعد الرسوم، ومنذ 2019 متوسط '+sgn(w.avg)+'.'+(b.str===4?' إشارة نادرة وعددها قليل، فالمتوسط القادم قد يكون أقل بكثير.':b.str===5?' تأتي مرتين أو ثلاثاً في السنة فقط، ومبلغها ثلث مبلغ القوية لأن السوق لسا ضعيف.':md?' أضعف نوع عندنا، ومتوسطه قريب من الصفر. مبلغه صغير لهذا السبب، وتخطيه لا يضيّع عليك شيئاً.':b.str===3?' درجتها أقل من القوية، لذلك مبلغها ثلث مبلغها.':b.str?'':' أفضليتها أصغر، لذلك مبلغها ثلث مبلغ القوية.'),b.late&&b.str<4&&!md?' الدخول المتأخر منذ 2022 (تقدير عادل): '+(b.str===3?'+2.0% للصفقة بعد 4 إلى 8 ساعات و+1.2% بعد 8 إلى 12، مقابل +2.6% في أول 4 ساعات.':'+1.2% للصفقة بعد 4 إلى 8 ساعات و+1.0% بعد 8 إلى 12، مقابل +1.4% في أول 4 ساعات.'):'')}
 function recHistCard(){const R=REC_HIST,O=R.old,sg=v=>[sgn(v),v>0?'up':'dn'];return h('details',{class:'card'},h('summary',null,'سجل الخطة سنة بسنة: قبل وبعد (2019-2026)'),
   h('p',{class:'small',style:'margin:8px 0'},'منذ 2022: العائد السنوي ',h('b',{class:'mono up'},R.cagr+'%'),' بدل '+O.cagr+'%، وأقصى تراجع ',h('b',{class:'mono dn'},R.dd+'%'),' بدل '+O.dd+'%، والصفقات السريعة '+R.n+' بدل '+O.n+'.'),
-  h('div',{style:'overflow-x:auto'},h('table',null,h('thead',null,h('tr',null,...['السنة','السابقة v6','الحالية v7','سريعة (ربحت)'].map(x=>h('th',null,x)))),h('tbody',null,...R.rows.map(q=>h('tr',null,h('td',null,q[0]),...[sg(q[3]),sg(q[4]),[q[1]+' ('+Math.round(q[2])+'%)']].map(([v,k])=>h('td',null,h('span',{class:'mono '+(k||'')},v)))))))),
+  h('div',{style:'overflow-x:auto'},h('table',null,h('thead',null,h('tr',null,...['السنة','السابقة v7','الحالية v8','سريعة (ربحت)'].map(x=>h('th',null,x)))),h('tbody',null,...R.rows.map(q=>h('tr',null,h('td',null,q[0]),...[sg(q[3]),sg(q[4]),[q[1]+' ('+Math.round(q[2])+'%)']].map(([v,k])=>h('td',null,h('span',{class:'mono '+(k||'')},v)))))))),
   h('h4',null,'اقرأ هذه قبل أن تثق بالأرقام'),
   h('ul',{class:'muted small',style:'margin:4px 0 0;padding-inline-start:20px;line-height:1.8'},
     h('li',null,'النتيجة متفائلة: القواعد اختيرت بعد تجربة صيغ كثيرة على نفس التاريخ، وقائمة العملات اختيرت بعد معرفة من نجا.'),
-    h('li',null,'رقم أعدل: لما أعدنا الحساب مع بدء شموع الأربع ساعات من ساعات مختلفة، صار المتوسط منذ 2022 نحو 53% سنوياً بدل 47% لقواعد v6، وعلى 239 عملة أخرى 47% بدل 38%.'),
-    h('li',null,'جرّبنا التعديل أيضاً على 28 محفظة عشوائية بنصف العملات: منذ 2022 تحسنت كلها، وفي 2019-2021 تحسنت 18 منها.'),
-    h('li',null,'الصفقات الرابحة '+Math.round(R.win)+'% بدل '+Math.round(O.win)+'%، ومتوسط الصفقة '+sgn(R.avg)+' بدل '+sgn(O.avg)+'. الزيادة كلها من إشارة «ارتداد»: '+R.st[5].n+' صفقة منذ 2022، ربح منها '+Math.round(R.st[5].win)+'% بمتوسط '+sgn(R.st[5].avg)+'. جاءت في 11 موجة هبوط فقط، فتوقّع في المستقبل أقل من هذا.'),
+    h('li',null,'رقم أعدل: لما أعدنا الحساب مع بدء شموع الأربع ساعات من ساعات مختلفة، صار المتوسط منذ 2022 نحو 58% سنوياً بدل 53% لقواعد v7، وعلى 239 عملة أخرى 54% بدل 47%.'),
+    h('li',null,'جرّبنا التعديل أيضاً على 28 محفظة عشوائية بنصف العملات: منذ 2022 تحسنت كلها، وفي 2019-2021 تحسنت 27 منها.'),
+    h('li',null,'الصفقات الرابحة '+Math.round(R.win)+'% مثل قبل، ومتوسط الصفقة '+sgn(R.avg)+' بدل '+sgn(O.avg)+'. التحسن من شيئين: «هبطة» صارت تعمل أيضاً بالسوق القوي جداً ('+R.st[4].n+' صفقة منذ 2022، ربح منها '+Math.round(R.st[4].win)+'% بمتوسط '+sgn(R.st[4].avg)+')، وإشارات العلاوة المتوسطة صار مبلغها صغيراً، فارتفعت «القوية» من 56% رابحة إلى '+Math.round(R.st[1].win)+'%. و«هبطة» و«ارتداد» جاءتا في موجات قليلة، فتوقّع في المستقبل أقل من هذا.'),
     h('li',null,'الصفقة القوية ربع رأس المال، فضربة وقف واحدة تنزل الحساب نحو 1.5% إلى 3%، وفي إشارة «هبطة» حتى 4% لأن التذبذب وقتها أعلى والوقف أبعد. وفي «ارتداد» الوقف نحو 20% تحت السعر، لكن مبلغها الصغير يخليها نحو 1.6% من الحساب. أعمق تراجع منذ 2019 كان '+R.dd8y+'%.'),
     h('li',null,'الجزء الأساسي: '+R.core.win+'% فقط من صفقاته ربحت منذ 2022، لكن الرابحة أكبر بكثير من الخاسرة.'),
-    h('li',null,'الأرقام تفترض دخول كل إشارة في وقتها. لو تفتح الموقع مرتين في اليوم فقط، فالتقدير العادل منذ 2022 نحو 43% سنوياً بدل 38% للقواعد السابقة، وعلى 239 عملة أخرى 49% بدل 39%، والإشارة القوية تبقى صالحة '+LATE_H+' ساعة.'),
-    h('li',null,'كلما دخلت أبكر كان أفضل: متوسط الإشارة القوية المتأخرة 8 إلى 12 ساعة نحو +0.9%، وعلى العملات الأخرى قريب من الصفر. وفتح الموقع مباشرة بعد إغلاق الشمعة أفضل بنحو نقطة إلى نقطتين سنوياً من فتحه بعدها بساعة إلى ثلاث.')),
+    h('li',null,'الأرقام تفترض دخول كل إشارة في وقتها. لو تفتح الموقع مرتين في اليوم فقط، فالتقدير العادل منذ 2022 نحو 45% سنوياً بدل 43% للقواعد السابقة، وعلى 239 عملة أخرى 52% بدل 49%، والإشارة القوية تبقى صالحة '+LATE_H+' ساعة.'),
+    h('li',null,'كلما دخلت أبكر كان أفضل: متوسط الإشارة القوية المتأخرة 8 إلى 12 ساعة نحو +1.0%، وعلى العملات الأخرى +0.9%، مقابل +1.4% في أول 4 ساعات. وفتح الموقع مباشرة بعد إغلاق الشمعة أفضل بنحو نقطة إلى نقطتين سنوياً من فتحه بعدها بساعة إلى ثلاث.')),
   h('p',{class:'muted small',style:'margin:8px 0 0'},'* من 15 آذار 2019 (tools/backtest/plan.js). محاكاة برسوم 0.1% وانزلاق 0.05% لكل طرف، وليست ضماناً. آخر تحديث '+R.upd+'.'))}
 function coreCard(B){
   const LM=limits();if(!(LM.core>0))return null;const dt=t=>t?new Date(t).toLocaleDateString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'UTC'}):'';
@@ -1933,7 +1936,7 @@ function buyCard(b,rank,B){
     h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},
       h('div',null,h('span',{class:'muted small'},'#'+rank+' · '+b.d.name+' · '+(str===4?'شراء هبطة السوق':str===5?'ارتداد بعد نزول أسبوع':'درجة الإشارة '+(b.Q.alpha*1000).toFixed(1))),h('h2',{style:'margin-top:2px'},head)),
       h('div',{class:'row'},h('span',{class:'pill '+(halOf(sym)==='unk'?'d':'u'),title:HAL_T[halOf(sym)][1]},HAL_T[halOf(sym)][0]),h('span',{class:'pill '+(str?'u':'n')},'إشارة '+STR_AR[str]+' · قوة '+b.conv))),
-    h('div',{class:'row',style:'gap:6px;flex-wrap:wrap;margin-top:8px'},cond(sn.bOk,'BTC خلال 30 يوماً '+strTxt(sn.b,100,1)),cond(sn.zOk,'علاوة Coinbase '+strTxt(sn.z,1,2)),str===0&&sn.pp!=null?cond(sn.ppOk,'علاوة العقود '+strTxt(sn.pp,1,1)):null,h('span',{class:'muted small'},(str===4?'شراء هبطة: السوق '+strTxt(sn.r6,100,1)+' خلال 24 ساعة':str===5?'ارتداد: السوق '+strTxt(sn.r42,100,1)+' خلال 7 أيام':str===3?'مساندة بالسوق القوي بعد تراجع':'القوة '+str+' من 2')+'، فالمبلغ '+fn(amt/B.capital*100,1)+'% من رأس المال')),
+    h('div',{class:'row',style:'gap:6px;flex-wrap:wrap;margin-top:8px'},cond(sn.bOk,'BTC خلال 30 يوماً '+strTxt(sn.b,100,1)),cond(sn.zOk,'علاوة Coinbase '+strTxt(sn.z,1,2)),str===0&&sn.pp!=null?cond(sn.ppOk,'علاوة العقود '+strTxt(sn.pp,1,1)):null,h('span',{class:'muted small'},(str===4?'شراء هبطة: السوق '+strTxt(sn.r6,100,1)+' خلال 24 ساعة':str===5?'ارتداد: السوق '+strTxt(sn.r42,100,1)+' خلال 7 أيام':str===3?(sn.mid?'مساندة: علاوة Coinbase متوسطة وحدها':'مساندة بالسوق القوي بعد تراجع'):'القوة '+str+' من 2')+'، فالمبلغ '+fn(amt/B.capital*100,1)+'% من رأس المال')),
     b.late?h('div',{class:'note',style:'margin-top:10px'},h('b',null,'إشارة من '+hrsAr(Math.floor(b.Q.age))+' ولسا صالحة. '),'السعر الآن '+(c>=b.Q.c4?'أعلى':'أقل')+' من سعر الإشارة ($'+fp(b.Q.c4)+') بنسبة '+Math.abs((c/b.Q.c4-1)*100).toFixed(1)+'%، ولم يلمس وقفها ولا هدفها. الوقف والهدف محسوبان من سعر الإشارة. تنتهي بعد '+hrsAr(Math.max(1,Math.ceil(LATE_H-b.Q.age)))+' تقريباً.'):null,
     h('p',{style:'margin:8px 0 0'},'الكمية ≈ ',h('b',{class:'mono'},qtyFmt(units)+' '+sym),' بسعر السوق ',h('b',{class:'mono'},'$'+fp(c)),two?'. قسّمها إلى أمرَي OCO متساويين: النصف الأول هدفه ':'. ضع أمر OCO واحداً لكامل الكمية: الهدف ',h('b',{class:'mono up'},'$'+fp(b.t1)),...(two?[' والنصف الثاني هدفه ',h('b',{class:'mono up'},'$'+fp(b.t2))]:[]),' والوقف ',h('b',{class:'mono dn'},'$'+fp(b.stop)),'.'),
     h('div',{class:'two',style:'margin-top:10px'},
@@ -1941,7 +1944,7 @@ function buyCard(b,rank,B){
       recKV([...(two?[['الهدف 1: بِع 50% (+2×ATR)','$'+fp(b.t1)+'  (+'+pct(b.t1)+')','up'],['الهدف 2: بِع 50% (+3.1×ATR)','$'+fp(b.t2)+'  (+'+pct(b.t2)+')','up']]:[['الهدف: بِع الكل (+'+X.t1+'×ATR)','$'+fp(b.t1)+'  (+'+pct(b.t1)+')','up']]),['الربح عند '+(two?'الهدفين':'الهدف')+' · أقصى مدة',gain+' · '+b.holdH+' ساعة','up']])),
     h('p',{class:'muted small',style:'margin:8px 0 0'},(two?'بعد الهدف 1 ارفع وقف النصف الباقي إلى $'+fp(b.beStop)+' (فوق سعر الدخول بقليل). ':'لا ترفع الوقف ولا تجنِ جزءاً قبل الهدف: في الاختبار كان هذا يقلل ربح الإشارات القوية. ')+'إذا مرت '+b.holdH+' ساعة دون هدف أو وقف فبِع بسعر السوق. '+(K.R.res?'أقرب مقاومة '+fp(K.R.res.p)+(K.R.res.p<b.t1?' قبل الهدف'+(two?' 1':'')+'، فتوقع تردداً عندها.':'.'):'')),
     recHistNote(b),
-    probBlock(sym,c,b.stop,two?[b.t1,b.t2]:[b.t1],b.holdH,two?[.5,.5]:[1],'الاحتمالات خلال '+b.holdH+' ساعة',{str:b.str,be:b.beStop}),preflight(b,amt,B),
+    probBlock(sym,c,b.stop,two?[b.t1,b.t2]:[b.t1],b.holdH,two?[.5,.5]:[1],'الاحتمالات خلال '+b.holdH+' ساعة',{str:b.str,mid:b.Q.sn.mid,be:b.beStop}),preflight(b,amt,B),
     h('h4',null,'لماذا هذه الفرصة؟'),recList(recWhy(b),'up'),
     h('h4',null,'تحقق وسياق من مصادر إضافية'),...recCtx(b),
     ...(ib?[ib]:[]),
@@ -1970,7 +1973,7 @@ function renderRecs(){
   const kids=[],PZ=premZ();
   const fg=NW.fng;
   kids.push(h('div',{class:'card'},
-    h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},h('h2',null,'التوصيات: ماذا تفعل الآن'),h('span',{class:'muted small'},'قواعد v7 على إغلاق 4 ساعات · '+fmtT(Date.now(),36e5).slice(-5))),
+    h('div',{class:'row',style:'justify-content:space-between;gap:10px;flex-wrap:wrap'},h('h2',null,'التوصيات: ماذا تفعل الآن'),h('span',{class:'muted small'},'قواعد v8 على إغلاق 4 ساعات · '+fmtT(Date.now(),36e5).slice(-5))),
     h('p',{class:'muted small',style:'margin:6px 0 10px'},'28 عملة فورية (Spot) تُفحص عند كل إغلاق 4 ساعات. الخطة جزآن: جزء أساسي BTC وETH بمتوسط 50 يوماً أو قفزة علاوة Coinbase، وصفقات سريعة مبلغها وهدفها ومدتها حسب قوة السوق. الإشارة القوية تبقى ظاهرة '+LATE_H+' ساعة ما دام سعرها مناسباً، فيكفي فتح الموقع مرتين في اليوم. الأفضل بعد إغلاق الشمعة مباشرة، والإغلاق القادم '+new Date((Math.floor(Date.now()/144e5)+1)*144e5).toLocaleTimeString('ar-EG-u-nu-latn',{hour:'numeric',minute:'2-digit'})+' بتوقيتك.'),
     h('div',{class:'tiles'},
       h('div',{class:'tile u'},h('small',null,'نقدك المتاح'),h('b',{class:'mono'},B.hyp?'—':'$'+fn(B.cash,0)),h('span',{class:'st muted'},B.hyp?'سجّل نقدك في محفظتي':'للصفقات السريعة $'+fn(B.budget,0))),
@@ -2010,7 +2013,7 @@ function renderRecs(){
       B.budget-totBuy>=10?h('p',{class:'muted small',style:'margin:6px 0 0'},'يبقى $'+fn(B.budget-totBuy,0)+' جاهزاً لأول فرصة جديدة تكتمل شروطها، بحد '+fn(B.slot,1)+'% للعملة الواحدة.'):null));
     B.buys.forEach((b,i)=>kids.push(buyCard(b,i+1,B)));
   }
-  else kids.push(h('div',{class:'card'},h('p',{class:'muted'},'لا صفقة سريعة مكتملة الشروط الآن، ولا إشارة قوية من آخر '+LATE_H+' ساعة ما زالت صالحة. الشروط عند إغلاق 4 ساعات: درجة إشارة 8 أو أكثر، شمعة خضراء، شراء فوري 24 ساعة ≥ 49.5%، العملة خارج الثلث الأكثر تذبذباً، ولا انهيار في السوق ولا تكدس رافعة. أو هبطة: نزول متوسط العملات 7% خلال 24 ساعة مع علاوة Coinbase فوق '+DIP_Z+'. أو ارتداد: سوق عادي ونزول المتوسط 25% خلال 7 أيام. البقاء بالكاش جزء من الخطة.')));
+  else kids.push(h('div',{class:'card'},h('p',{class:'muted'},'لا صفقة سريعة مكتملة الشروط الآن، ولا إشارة قوية من آخر '+LATE_H+' ساعة ما زالت صالحة. الشروط عند إغلاق 4 ساعات: درجة إشارة 8 أو أكثر، شمعة خضراء، شراء فوري 24 ساعة ≥ 49.5%، العملة خارج الثلث الأكثر تذبذباً، ولا انهيار في السوق ولا تكدس رافعة. أو هبطة: نزول متوسط العملات 7% خلال 24 ساعة مع علاوة Coinbase فوق '+DIP_Z+' أو سوق قوي جداً. أو ارتداد: سوق عادي ونزول المتوسط 25% خلال 7 أيام. البقاء بالكاش جزء من الخطة.')));
   if(B.buys.length>1&&B.budget>0)kids.push(h('p',{class:'muted small'},'مجموع الشراء المقترح $'+fn(B.buys.reduce((a,b)=>a+b.amt,0),0)+' من ميزانية $'+fn(B.budget,0)+(B.budget-B.buys.reduce((a,b)=>a+b.amt,0)>=10?'، ويتبقى $'+fn(B.budget-B.buys.reduce((a,b)=>a+b.amt,0),0)+' لفرص قادمة.':' (توزيع كامل للميزانية المتاحة).')));
   kids.push(h('h2',{style:'margin:8px 0 0'},'توصيات البيع من محفظتك'));
   if(B.sells.length)B.sells.forEach(s=>kids.push(sellCard(s,B)));
