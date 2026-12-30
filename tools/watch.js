@@ -26,6 +26,7 @@ if(process.env.TEST==='1'){(async()=>{const r=await fetch('https://ntfy.sh/'+TOP
     for(const h of S.pf.holds){const d=retOver(h.sym,24);if(isFinite(d)&&d<=-.08)r.push({k:'drop:'+h.sym,t:'تحذير: '+h.sym+' نازلة '+(d*100).toFixed(1)+'% خلال 24 ساعة.',pri:5})}
     for(const x of B.buys)r.push({k:'buy:'+x.sym,t:'فرصة شراء: '+x.sym+' (إشارة '+x.conf+'، قوة '+x.conv+(x.late?'، من '+hrsAr(Math.floor(x.Q.age))+' ولسا صالحة':'')+'). افتح الموقع للمبلغ والهدف والوقف.',pri:x.str?5:4,ttl:x.late?12:6});
     if(B.SN&&B.SN.dip)r.push({k:'dip',t:'فرصة نادرة: متوسط السوق نزل '+Math.abs(B.SN.r6*100).toFixed(1)+'% خلال 24 ساعة والمستثمر الأمريكي يشتري بقوة. إشارات «هبطة» مفتوحة، افتح الموقع.',pri:5,ttl:24});
+    if(B.SN&&B.SN.reb)r.push({k:'reb',t:'فرصة نادرة: متوسط السوق نزل '+Math.abs(B.SN.r42*100).toFixed(1)+'% خلال 7 أيام. إشارات «ارتداد» مفتوحة بمبلغ صغير، افتح الموقع.',pri:5,ttl:24});
     const dn=Object.keys(S.data).filter(k=>retOver(k,24)<=-.05).length,tot=Object.keys(S.data).length;if(dn>=tot*.6)r.push({k:'breadth',t:'نزول قوي في السوق: '+dn+' من '+tot+' عملة نازلة 5% أو أكثر خلال 24 ساعة.',pri:5});
     const bt=retOver('BTC',24);if(isFinite(bt)&&bt<=-.06)r.push({k:'btc',t:'تحذير: البيتكوين نازل '+(bt*100).toFixed(1)+'% خلال 24 ساعة.',pri:5});
     const live=Object.values(S.data).filter(d=>d.src==='live').length;return {r,live,buys:B.buys.filter(x=>!x.late).map(x=>({sym:x.sym,c:x.c,stop:x.stop,t1:x.t1,t2:x.t2,conv:x.conv,conf:x.conf,str:x.str,h:x.holdH}))}},PF);

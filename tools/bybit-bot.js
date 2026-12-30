@@ -30,12 +30,13 @@ const CORE_SHARE = Math.min(0.8, Math.max(0, Number(process.env.CORE_SHARE ?? 0.
 const MAX_POS = Math.min(10, Math.max(1, Number(process.env.MAX_POS || 5) || 5));
 const MAX_DD_PCT = Math.min(50, Math.max(3, Number(process.env.MAX_DD_PCT || 15) || 15));
 const COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v6). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
+// قوة الإشارة (v7). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3; // st = 3 للصفقة الصغيرة الإضافية
 const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء الهبطة: السوق نزل 7% أو أكثر خلال 24 ساعة وعلاوة Coinbase قوية جداً. حجم وخروج القوية (الشرح في index.html)
 // GitHub لا يشغّل البوت كل ساعة فعلياً، فقد تفوته شمعة. الإشارة القوية من شمعة فاتته تبقى صالحة 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2% (نفس قاعدة الموقع)
 const LATE_H = 12, DRIFT_MAX = 0.022;
+const REB_MIN = -0.25; // st = 5 ارتداد: بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم وخروج العادية (الشرح في index.html)
 const WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
 const STRONG_SLOT = Math.min(0.25, 0.5 * (1 - CORE_SHARE)); // حصة الصفقة القوية من الميزانية
 const minUsd = inst => Math.max(6, inst.minOrderAmt * 1.1);
@@ -252,14 +253,14 @@ function prep(H) {
 }
 
 function snapshot4h(P, b4, coreData) {
-  let n = 0, r6 = 0, r12 = 0, r18 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0, bullCnt = 0, tbrSum = 0;
+  let n = 0, r6 = 0, r12 = 0, r18 = 0, r42 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0, bullCnt = 0, tbrSum = 0;
   const bi = {};
   for (const s in P) {
     const A = P[s], i = A.bMap.get(b4);
     if (i == null || i < 120 || !isFinite(A.gk30[i]) || !isFinite(A.e50[i])) continue;
     bi[s] = i;
     const ci = A.c[i];
-    n++; r6 += ci / A.c[i - 6] - 1; r12 += ci / A.c[i - 12] - 1; r18 += ci / A.c[i - 18] - 1;
+    n++; r6 += ci / A.c[i - 6] - 1; r12 += ci / A.c[i - 12] - 1; r18 += ci / A.c[i - 18] - 1; r42 += ci / A.c[i - 42] - 1;
     gk6 += A.gk6[i]; gk30 += A.gk30[i]; if (ci > A.e50[i]) abv50++;
     if (ci > A.B[i].o) bullCnt++;
     tbrSum += (A.hasTB && isFinite(A.tbr6[i])) ? A.tbr6[i] : 0.5;
@@ -279,13 +280,14 @@ function snapshot4h(P, b4, coreData) {
   const b180 = ib != null && ib >= 180 ? Ab.c[ib] / Ab.c[ib - 180] - 1 : null; // صعود BTC خلال 30 يوماً
   const pf = coreData && coreData.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null; // علاوة العقود الدائمة (قراءة فقط)
   const m = {
-    n, r6: r6 / n, r12: r12 / n, r18: r18 / n,
+    n, r6: r6 / n, r12: r12 / n, r18: r18 / n, r42: r42 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
     b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180,
     st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
   };
   m.weakBlock = m.st === 0 && perp != null && perp < PERP_MIN; // سوق عادي والمتداولون يخرجون: لا نشتري
   m.dip = pz >= DIP_Z && m.r6 <= DIP_MIN;
+  m.reb = m.st === 0 && m.r42 <= REB_MIN;
   m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
   const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
   const volRankMap = {};
@@ -318,7 +320,7 @@ function snapshot4h(P, b4, coreData) {
     let hi30 = 0; for (let j = Math.max(0, i - 179); j <= i; j++) hi30 = Math.max(hi30, A.B[j].h);
     const pri = -(c4 / hi30 - 1) + 4 * (tbr12 - 0.5);
     Q[s] = {
-      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, qual, baseQual, dip: m.dip && resid24 > DIP_REL && !(qual && alpha >= ALPHA_MIN), pri,
+      s, c4, atr4, bullBar, bos, clv, clvOk, tbr6, tbrOk, rv, wild, crashBlock, qual, baseQual, dip: m.dip && resid24 > DIP_REL && !(qual && alpha >= ALPHA_MIN), reb: m.reb && resid24 > DIP_REL, pri,
       r6: cr6, r12: cr12, r18: cr18, idioDump, relVol, resid24, resid72, flowAccel,
       hasTB: A.hasTB, rsi: A.rsi14[i], e50: A.e50[i], alpha, rankScore, flushSetup, vrLeader, m
     };
@@ -332,7 +334,7 @@ function snapshot4h(P, b4, coreData) {
 
 const AGENTS = {
   trend: q => q.baseQual && q.bos && q.c4 > q.e50 && q.m.vr > 1.06 && q.m.b50 >= 0.45 && q.resid24 > 0.008 && q.rsi >= 48 && q.rsi <= 70 && q.alpha >= 0.008,
-  meanrev: q => q.dip || q.baseQual && q.bos && (q.flushSetup || (q.m.r12 < -0.020 && (q.r12 < -0.07 || q.r18 < -0.09) && q.m.vt >= 1.08)) && q.alpha >= 0.0085,
+  meanrev: q => q.dip || q.reb || q.baseQual && q.bos && (q.flushSetup || (q.m.r12 < -0.020 && (q.r12 < -0.07 || q.r18 < -0.09) && q.m.vt >= 1.08)) && q.alpha >= 0.0085,
   breakout: q => q.baseQual && q.m.vt >= 1.04 && q.relVol > 0.05 && (!q.hasTB || q.tbr6 >= 0.498) && q.rsi < 73 && q.alpha >= 0.008,
   momentum: q => q.baseQual && q.bos && q.rankScore >= 0.015 && q.rsi < 72 && q.alpha >= 0.008,
   bold: q => q.baseQual && q.alpha >= 0.0085 && q.rankScore >= 0.01 && q.rsi < 74
@@ -498,7 +500,7 @@ async function fetchIntel() {
 }
 
 (async () => {
-  console.log(`=== Bybit Quant Spot Bot v6 (signal strength + dip) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
+  console.log(`=== Bybit Quant Spot Bot v7 (signal strength + dip + rebound) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
   const st = loadState();
   if (!st.cool) st.cool = {};
   if (!st.coolLoss) st.coolLoss = {};
@@ -692,14 +694,14 @@ async function fetchIntel() {
   for (const s of snap.order) {
     if (CORE_SHARE > 0 && (s === 'BTC' || s === 'ETH')) continue;
     const q = snap.Q[s];
-    if (!q || (!q.dip && (!q.qual || q.alpha < snap.m.minAlpha))) continue;
+    if (!q || (!q.dip && !q.reb && (!q.qual || q.alpha < snap.m.minAlpha))) continue;
     const ic = intel && intel.coins ? intel.coins[s] : null;
     if (ic && ic.deriv && ic.deriv.s != null && ic.deriv.s <= -35) {
       console.log(`[SKIP TRAP] ${s}: leverage trap detected on OKX derivatives (s=${ic.deriv.s})`);
       continue;
     }
     const full = Object.keys(AGENTS).filter(k => AGENTS[k](q));
-    candidates.push({ s, q, ex: !q.dip && q.alpha < ALPHA_MIN, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
+    candidates.push({ s, q, ex: !q.dip && !q.reb && q.alpha < ALPHA_MIN, by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
   }
   // الإشارات القوية من الشمعات التي فاتت البوت منذ آخر تشغيل
   if (isNew4h) for (const s of snap.order) {
@@ -711,10 +713,10 @@ async function fetchIntel() {
       const b4 = latest4h - back * 144e5, age = (now - (b4 + 144e5)) / 36e5;
       if (b4 <= (st.last4h || 0) || age >= LATE_H) break;
       const sn = pastSnap[back] || (pastSnap[back] = snapshot4h(P, b4, coreData)), q = sn && sn.Q[s];
-      if (!q || (!q.dip && (!q.qual || q.alpha < sn.m.minAlpha))) continue;
-      const lo = q.c4 - q.atr4 * STOP_ATR, hi = q.c4 + q.atr4 * STRONG.tpATR, px = pxOf(s);
+      if (!q || (!q.dip && !q.reb && (!q.qual || q.alpha < sn.m.minAlpha))) continue;
+      const lo = q.c4 - q.atr4 * STOP_ATR, hi = q.c4 + q.atr4 * (q.reb ? WEAK.tp1ATR : STRONG.tpATR), px = pxOf(s);
       const alive = px > lo + 0.3 * q.atr4 && px < hi && px / q.c4 - 1 <= DRIFT_MAX && !P[s].K.some(k => k[0] >= b4 + 144e5 && (k[3] <= lo || k[2] >= hi));
-      if (sn.m.st > 0 && alive) candidates.push({ s, q, ex: !q.dip && q.alpha < ALPHA_MIN, by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
+      if ((sn.m.st > 0 || q.reb) && alive) candidates.push({ s, q, ex: !q.dip && !q.reb && q.alpha < ALPHA_MIN, by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
       break;
     }
   }
@@ -797,8 +799,8 @@ async function fetchIntel() {
         }
       } else wallet.usdtFree -= cost;
       st.pos[s] = {
-        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: q.dip ? 4 : ex ? 3 : sig, holdH: plan.holdH - (late ? Math.floor(age) : 0),
-        stop, sl0: Number(roundStep(stop, inst.tickSize)), beStop: livePx + q.atr4 * WEAK.beATR, tp1: split ? tp1 : 0, tp: split || !tp1 ? tp : tp1, by,
+        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: q.dip ? 4 : q.reb ? 5 : ex ? 3 : sig, holdH: plan.holdH - (late ? Math.floor(age) : 0),
+        stop, sl0: Number(roundStep(stop, inst.tickSize)), beStop: p0 + q.atr4 * WEAK.beATR, tp1: split ? tp1 : 0, tp: split || !tp1 ? tp : tp1, by,
         orderId: ord1?.orderId || null, orderId2: ord2?.orderId || null
       };
       saveState(st);
