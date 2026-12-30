@@ -1,5 +1,5 @@
 // وكلاء تداول ورقي كمي (محاكاة فقط على 28 عملة فورية) — لا مفاتيح API ولا أموال حقيقية.
-// node tools/agents.js            -> تحديث الحالة من أسعار Binance الحية (يُستدعى كل ساعة)
+// node tools/agents.js            -> تحديث الحالة من أسعار Binance الحية (يُستدعى كل ساعة، ولو تأخر يعوّض كل ساعة فاتت بسعر إغلاقها)
 // node tools/agents.js --reset    -> تصفير جميع الوكلاء وحساب الفريق على ميزانية 500$ والبدء من اللحظة الحالية
 // node tools/agents.js --replay   -> إعادة تشغيل على بيانات data/*.json (أو HIST_DIR=hist للاختبار الكامل)
 const fs = require('fs'), path = require('path');
@@ -90,15 +90,11 @@ function atrArr(C, p = 14) {
 }
 
 // ---------- تجميع شموع 4 ساعات مغلقة بدون تسريب مستقبلي ----------
-function prep(H) {
-  const P = {};
-  for (const s of COINS) {
-    const K = H[s]; if (!K || K.length < 520) continue;
-    const B = []; let cur = null;
-    const D = []; // إغلاقات يومية 00:00 UTC للجزء الأساسي BTC/ETH عند توفر تاريخ طويل
+// off: ساعة بداية الشمعة (0 إلى 3). الأربعة معاً تعطي شمعة 4 ساعات مغلقة كل ساعة، فيفحص الوكلاء الدخول كل ساعة
+function series4h(K, off) {
+    const B = [], sh = off * 36e5; let cur = null;
     for (const k of K) {
-      if ((k[0] + 36e5) % 864e5 === 0) D.push([k[0] + 36e5, k[4]]);
-      const b = Math.floor(k[0] / 144e5) * 144e5;
+      const b = Math.floor((k[0] - sh) / 144e5) * 144e5 + sh;
       if (!cur || cur.t !== b) {
         if (cur && cur.n === 4) B.push(cur);
         cur = { t: b, o: k[1], h: k[2], l: k[3], c: k[4], v: k[5], tb: k[6] != null ? k[6] : null, n: 1 };
@@ -111,7 +107,7 @@ function prep(H) {
       }
     }
     if (cur && cur.n === 4) B.push(cur);
-    if (B.length < 130) continue;
+    if (B.length < 130) return null;
     const n = B.length, c = B.map(x => x.c), v = B.map(x => x.v);
     const hasTB = B.slice(-24).every(x => x.tb != null && x.v > 0);
     const lr = new Array(n).fill(0), gk = new Array(n).fill(0), tbr = new Array(n).fill(0.5);
@@ -122,6 +118,19 @@ function prep(H) {
       gk[i] = Math.max(0, 0.5 * hl * hl - (2 * Math.LN2 - 1) * co * co);
       if (hasTB && B[i].v > 0 && B[i].tb != null) tbr[i] = B[i].tb / B[i].v;
     }
+    return {
+      B, bMap: new Map(B.map((x, i) => [x.t, i])),
+      c, v, lr, hasTB, tbr, tbr6: smaArr(tbr, 6), tbr12: smaArr(tbr, 12),
+      e50: emaArr(c, 50), vma20: smaArr(v, 20), rsi14: rsiArr(c, 14), atr14: atrArr(B, 14),
+      gk6: smaArr(gk, 6), gk30: smaArr(gk, 30)
+    };
+}
+function prep(H) {
+  const P = {};
+  for (const s of COINS) {
+    const K = H[s]; if (!K || K.length < 520) continue;
+    const off = [0, 1, 2, 3].map(o => series4h(K, o)); if (off.includes(null)) continue;
+    const D = K.filter(k => (k[0] + 36e5) % 864e5 === 0).map(k => [k[0] + 36e5, k[4]]); // إغلاقات يومية 00:00 UTC للجزء الأساسي BTC/ETH عند توفر تاريخ طويل
     let coreMap = null;
     if ((s === 'BTC' || s === 'ETH') && D.length >= 52) {
       coreMap = new Map();
@@ -134,13 +143,7 @@ function prep(H) {
         coreMap.set(D[i][0], { on, ma: ma[i], c: dc[i] });
       }
     }
-    P[s] = {
-      K, idx: new Map(K.map((x, i) => [x[0], i])),
-      B, bMap: new Map(B.map((x, i) => [x.t, i])),
-      c, v, lr, hasTB, tbr, tbr6: smaArr(tbr, 6), tbr12: smaArr(tbr, 12),
-      e50: emaArr(c, 50), vma20: smaArr(v, 20), rsi14: rsiArr(c, 14), atr14: atrArr(B, 14),
-      gk6: smaArr(gk, 6), gk30: smaArr(gk, 30), coreMap
-    };
+    P[s] = { K, idx: new Map(K.map((x, i) => [x[0], i])), off, coreMap };
   }
   return P;
 }
@@ -148,6 +151,9 @@ function prep(H) {
 // قفزة علاوة Coinbase: الجزء الأساسي يدخل أول 10 أيام منها ولو كان السعر تحت المتوسط (الحساب في tools/core.js)
 // بلا بيانات علاوة أو بيانات أقدم من 3 أيام: لا دخول جديد، والمركز المفتوح بسببها يبقى حتى تنتهي أيامه العشرة
 const premBoost = (coreFile, t, held) => { const p = coreFile && coreFile.prem, age = p ? t - (p.day + 864e5) : 0; return p && age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.boost : !!held && t - held.t0 < 10 * 864e5; };
+// تبريد (v11): بعد انتهاء قوة السوق (BTC +10% خلال 30 يوماً أو علاوة Coinbase Z ≥ 0.75) يبقى الجزء الأساسي كاش من اليوم 2 إلى 14، ما عدا أول 10 أيام من قفزة العلاوة. الحساب في tools/core.js
+// بيانات أقدم من 3 أيام: نكمل بنفس المدة المحسوبة سابقاً
+const coreCool = (coreFile, t) => { const p = coreFile && coreFile.prem; if (!p || !p.strong) return false; const age = t - (p.day + 864e5); return age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.cool : t >= p.coolFrom && t < p.coolUntil; };
 function coreStatus(P, coreFile, s, t) {
   const dayClose = Math.floor((t + 36e5) / 864e5) * 864e5;
   const cm = P[s] && P[s].coreMap;
@@ -159,12 +165,13 @@ function coreStatus(P, coreFile, s, t) {
   return null;
 }
 
-// حساب عوامل السوق والعوامل الفردية عند إغلاق شمعة 4 ساعات (t % 4h === 3h)
+// حساب عوامل السوق والعوامل الفردية عند إغلاق شمعة 4 ساعات تبدأ في b4 (أي ساعة)
 function snapshot4h(P, b4, coreFile) {
+  const o = Math.round(b4 / 36e5) % 4;
   let n = 0, r6 = 0, r12 = 0, r18 = 0, r42 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0, bullCnt = 0, tbrSum = 0, dhSum = 0;
   const bi = {}, hi30 = {};
   for (const s in P) {
-    const A = P[s], i = A.bMap.get(b4);
+    const A = P[s].off[o], i = A.bMap.get(b4);
     if (i == null || i < 120 || !isFinite(A.gk30[i]) || !isFinite(A.e50[i])) continue;
     bi[s] = i;
     const ci = A.c[i];
@@ -186,7 +193,7 @@ function snapshot4h(P, b4, coreFile) {
     if (age < 0 && age >= -864e5 && coreFile.prem.z1 != null) pz = Math.max(-1.5, Math.min(1.5, +coreFile.prem.z1)); // شمعة من اليوم السابق (بعد تشغيل متأخر)
     else if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreFile.prem.z));
   }
-  const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
+  const Ab = P.BTC && P.BTC.off[o], ib = Ab ? Ab.bMap.get(b4) : null;
   const bRet = k => ib != null && ib >= k ? Ab.c[ib] / Ab.c[ib - k] - 1 : null, b180 = bRet(180); // صعود BTC خلال 30 يوماً
   const pf = coreFile && coreFile.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null; // علاوة العقود الدائمة (قراءة فقط)
   const m = {
@@ -201,13 +208,13 @@ function snapshot4h(P, b4, coreFile) {
   m.mid = (m.st === 1 && pz >= PREM_MIN && pz < DIP_Z) || (m.st > 0 && m.calm);
   m.reb = m.st === 0 && (m.r42 <= REB_MIN || (pz >= ACC_Z && m.dhm <= ACC_DH)) && m.b24 <= REB_B24;
   m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
-  const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
+  const volSyms = Object.keys(bi).sort((x, y) => P[x].off[o].gk30[bi[x]] - P[y].off[o].gk30[bi[y]]);
   const volRankMap = {};
   volSyms.forEach((s, idx) => { volRankMap[s] = volSyms.length > 1 ? idx / (volSyms.length - 1) : 0.5; });
 
   const Q = {}, orderList = [];
   for (const s in bi) {
-    const A = P[s], i = bi[s], b = A.B[i], bp = A.B[i - 1], c4 = b.c, atr4 = A.atr14[i] || (c4 * 0.02);
+    const A = P[s].off[o], i = bi[s], b = A.B[i], bp = A.B[i - 1], c4 = b.c, atr4 = A.atr14[i] || (c4 * 0.02);
     const bullBar = c4 > b.o, bos = c4 > bp.h ? 1 : 0;
     const clv = (c4 - b.l) / Math.max(b.h - b.l, 1e-12), clvOk = clv >= CLV_MIN;
     const cr6 = c4 / A.c[i - 6] - 1, cr12 = c4 / A.c[i - 12] - 1, cr18 = c4 / A.c[i - 18] - 1;
@@ -244,7 +251,7 @@ function snapshot4h(P, b4, coreFile) {
   return { m, Q, order: orderList };
 }
 
-// ---------- الوكلاء الكميون الخمسة (كل وكيل متخصص في ركيزة كمية مستقلة على إغلاق 4س) ----------
+// ---------- الوكلاء الكميون الخمسة (كل وكيل متخصص في ركيزة كمية مستقلة على شموع 4 ساعات تتجدد كل ساعة) ----------
 const AGENTS = {
   trend: {
     name: 'ثبات الاتجاه الكمي (VR)',
@@ -361,6 +368,17 @@ function stepExit(acct, s, p, K, t) {
 const TEAM = { start: START, coreShare: 0.5, maxPos: 5, slot: 0.25, strongCap: 0.75, cooldownH: 8, lossCoolH: 24 };
 function newTeam(t0) { return { cash: TEAM.start, start: TEAM.start, pos: {}, trades: [], eq: [], t0, cool: {}, coolLoss: {} }; }
 
+// فحص الدخول كل ساعة على آخر 4 ساعات (بدل كل 4 ساعات). «هبطة» السوق تُشترى فوراً، وكل إشارة غيرها لازم تتحقق شروطها ساعتين ورا بعض.
+// الاختبار (متوسط 4 محاذاات للقديم، ودخول بالوقت، بقواعد v11): عملاتنا منذ 2022 81% ← 81% سنوياً، و2019-2021 263% ← 289%. 239 عملة أخرى: 89% ← 113%، و196% ← 219%. عدد الصفقات نفسه تقريباً.
+// الدخول كل ساعة بلا تأكيد زاد الصفقات 36% وأضعفها (العملات الأخرى منذ 2022: 89% ← 66%).
+// AG_GRID=0..3 للمقارنة فقط: القاعدة القديمة (كل 4 ساعات عند هذه الساعة)
+const GRID = process.env.AG_GRID ? +process.env.AG_GRID : null, SNAP = { P: null, m: new Map() };
+function snapAt(P, t, coreFile) {
+  if (SNAP.P !== P) { SNAP.P = P; SNAP.m.clear(); }
+  if (!SNAP.m.has(t)) { SNAP.m.set(t, snapshot4h(P, t - 3 * 36e5, coreFile)); if (SNAP.m.size > 3) SNAP.m.delete(SNAP.m.keys().next().value); }
+  return SNAP.m.get(t);
+}
+const teamOk = (q, m) => q.mk || (q.qual && q.alpha >= m.minAlpha);
 function step(st, P, t, coreFile, intelFile) {
   const I = {};
   for (const s in P) { const i = P[s].idx.get(t); if (i != null && i > 120) I[s] = i; }
@@ -368,7 +386,8 @@ function step(st, P, t, coreFile, intelFile) {
   const px = s => P[s].K[I[s]][4];
   const is4hClose = Math.floor(t / 36e5) % 4 === 3;
   const isDailyClose = (t + 36e5) % 864e5 === 0;
-  const snap = is4hClose ? snapshot4h(P, t - 3 * 36e5, coreFile) : null;
+  const prev = GRID == null ? snapAt(P, t - 36e5, coreFile) : null, snap = GRID == null || Math.floor(t / 36e5 + 1) % 4 === GRID ? snapAt(P, t, coreFile) : null;
+  const sure = (q, ok) => q.dip || GRID != null || !!(prev && prev.Q[q.s] && ok(prev.Q[q.s], prev.m)); // مؤكدة: الشروط نفسها كانت متحققة قبل ساعة
   const intelFresh = intelFile && Math.abs(t - intelFile.ts) <= 8 * 36e5;
   const isTrap = s => {
     if (!intelFresh) return false;
@@ -388,7 +407,7 @@ function step(st, P, t, coreFile, intelFile) {
       stepAdd(A, p, K, Infinity);
       stepExit(A, s, p, K, t);
     }
-    // 2) الدخول عند إغلاق شمعة 4 ساعات فقط
+    // 2) الدخول: فحص كل ساعة
     if (snap) {
       let eqNow = A.cash; for (const s in A.pos) eqNow += A.pos[s].q * (s in I ? px(s) : A.pos[s].e);
       for (const s of snap.order) {
@@ -397,7 +416,7 @@ function step(st, P, t, coreFile, intelFile) {
         if (A.coolLoss[s] && t - A.coolLoss[s] < 24 * 36e5) continue;
         if (isTrap(s)) continue;
         const q = snap.Q[s];
-        if (!q || !def.entry(q)) continue;
+        if (!q || !def.entry(q) || !sure(q, def.entry)) continue;
         const small = snap.m.mid && !q.mk, amt = Math.min(A.cash, eqNow / mPos * (small ? EXTRA_SIZE : planOf(snap.m.st).size)); if (amt < 15) continue;
         const e = px(s) * (1 + SLIP), a = q.atr4;
         if ((a * STOP_ATR) / e < 0.006) continue;
@@ -438,12 +457,12 @@ function step(st, P, t, coreFile, intelFile) {
         if (T.pos[s] && !T.pos[s].core) continue;
         const cs = coreStatus(P, coreFile, s, t);
         if (!cs) continue;
-        const cp = T.pos[s] && T.pos[s].core && !T.pos[s].stop ? T.pos[s] : null, hold = cs.on || premBoost(coreFile, t + 36e5, cp), coreStop = cs.on && cs.ma ? +(cs.ma * 0.99).toFixed(4) : 0; // دخول القفزة بلا وقف سعري: يخرج بعد 10 أيام
+        const cp = T.pos[s] && T.pos[s].core && !T.pos[s].stop ? T.pos[s] : null, cooling = cs.on && coreCool(coreFile, t + 36e5), hold = (cs.on && !cooling) || premBoost(coreFile, t + 36e5, cp), coreStop = cs.on && cs.ma ? +(cs.ma * 0.99).toFixed(4) : 0; // دخول القفزة بلا وقف سعري: يخرج بعد 10 أيام
         if (!hold && T.pos[s] && T.pos[s].core) {
           const p = T.pos[s], cur = px(s), net = p.q * cur * (1 - SLIP) * (1 - FEE), pnl = net - p.cost + (p.real || 0);
           const pct = +(pnl / (p.cost0 || p.cost) * 100).toFixed(2);
           T.cash += net;
-          T.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +cur.toFixed(6), pnl: +pnl.toFixed(2), pct, why: p.stop ? 'خروج أساسي (تحت متوسط 50ي)' : 'خروج أساسي (انتهت قفزة العلاوة)', by: ['trend'], stop: p.stop, tp: 0 });
+          T.trades.push({ s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +cur.toFixed(6), pnl: +pnl.toFixed(2), pct, why: cooling ? 'خروج أساسي (تبريد بعد انتهاء قوة السوق)' : p.stop ? 'خروج أساسي (تحت متوسط 50ي)' : 'خروج أساسي (انتهت قفزة العلاوة)', by: ['trend'], stop: p.stop, tp: 0 });
           delete T.pos[s];
         } else if (hold && !T.pos[s]) {
           const amt = Math.min(T.cash, eqCore * (TEAM.coreShare / 2));
@@ -469,7 +488,7 @@ function step(st, P, t, coreFile, intelFile) {
         }
       }
     }
-    // 3) دخول الصفقات السريعة عند إغلاق 4 ساعات
+    // 3) دخول الصفقات السريعة: فحص كل ساعة
     if (snap) {
       const qual = [];
       for (const s of snap.order.slice().sort((a, b) => snap.Q[b].pri - snap.Q[a].pri)) {
@@ -479,7 +498,7 @@ function step(st, P, t, coreFile, intelFile) {
         if (T.coolLoss[s] && t - T.coolLoss[s] < TEAM.lossCoolH * 36e5) continue;
         if (isTrap(s)) continue;
         const q = snap.Q[s];
-        if (!q || (!q.mk && (!q.qual || q.alpha < snap.m.minAlpha))) continue;
+        if (!q || !teamOk(q, snap.m) || !sure(q, teamOk)) continue;
         const full = Object.keys(AGENTS).filter(k => AGENTS[k].entry(q));
         qual.push({ s, q, ex: !q.mk && (q.alpha < ALPHA_MIN || snap.m.mid), by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
       }
@@ -505,6 +524,10 @@ function step(st, P, t, coreFile, intelFile) {
     }
     let eq = T.cash; for (const s in T.pos) eq += T.pos[s].q * (s in I ? px(s) : T.pos[s].e);
     if (new Date(t).getUTCMinutes() === 0) T.eq.push([t, +eq.toFixed(2)]);
+  }
+  if (snap) { // آخر فحص، لصفحة الوكلاء: ما تأكد، وما ظهر هذه الساعة وينتظر ساعة ثانية
+    const seen = snap.order.filter(s => s !== 'BTC' && s !== 'ETH' && teamOk(snap.Q[s], snap.m)), good = seen.filter(s => sure(snap.Q[s], teamOk));
+    st.scan = { t: t + 36e5, st: snap.m.st, ok: good, wait: seen.filter(s => !good.includes(s)) };
   }
   st.t = t;
   return true;
@@ -540,7 +563,7 @@ async function fetchK(sym) {
       const r = await fetch(`${h}/api/v3/klines?symbol=${sym}USDT&interval=1h&limit=1000`);
       if (!r.ok) continue;
       const j = await r.json();
-      return j.map(x => [x[0], +x[1], +x[2], +x[3], +x[4], +x[5], +x[9]]);
+      return j.map(x => [x[0], +x[1], +x[2], +x[3], +x[4], +x[5], +x[9]]).filter(k => k[0] + 36e5 <= Date.now()); // الشموع المغلقة فقط
     } catch (e) { }
   }
   return null;
@@ -565,8 +588,10 @@ else (async () => {
     for (let i = 0; i < COINS.length; i += 7) {
       const batch = COINS.slice(i, i + 7);
       const res = await Promise.all(batch.map(fetchK));
-      batch.forEach((s, idx) => { if (res[idx]) H[s] = res[idx].slice(0, -1); });
+      batch.forEach((s, idx) => { if (res[idx]) H[s] = res[idx]; });
     }
+    const miss = COINS.filter(s => !H[s]);
+    if (miss.length) { await new Promise(r => setTimeout(r, 5000)); for (const s of miss) { const k = await fetchK(s); if (k) H[s] = k; } }
   }
   const P = prep(H);
   const ref = P.BTC; if (!ref) { console.error('no BTC data'); process.exit(1); }
@@ -589,7 +614,11 @@ else (async () => {
       const idx0 = Math.max(500, ref.K.length - lookback - 1);
       st.team = newTeam((replay || init || st.t === 0) ? ref.K[idx0][0] : ref.K[ref.K.length - 1][0]);
     }
-    const times = ref.K.map(x => x[0]).filter(t => t > st.t);
+    // لا نتجاوز ساعة لم تصل شمعتها لكل العملات بعد (تشغيل بعد الإغلاق بثوانٍ)، ولا نتقدم لو نقصت بيانات عملة عندنا فيها مركز: التشغيل التالي يعوّض
+    const lasts = Object.values(P).map(A => A.K[A.K.length - 1][0]), newest = Math.max(...lasts), upTo = Math.min(...lasts.filter(x => newest - x <= 3 * 36e5));
+    const lost = replay || init ? [] : [...new Set([st.team, ...Object.values(st.agents)].flatMap(a => a ? Object.keys(a.pos) : []))].filter(s => !P[s]);
+    if (lost.length) { console.error('no data for open positions: ' + lost.join(',') + ', will catch up next run'); return; }
+    const times = ref.K.map(x => x[0]).filter(t => t > st.t && t <= upTo);
     const from = (replay || init || st.t === 0) ? Math.max(500, times.length - lookback) : 0;
     for (let j = from; j < times.length; j++) if (step(st, P, times[j], coreFile, intelFile)) n++;
   }
@@ -600,6 +629,7 @@ else (async () => {
   st.upd = Date.now();
   if (!st.v4) st.v4 = st.t; // بداية العمل بقواعد القوة
   if (!st.v5) st.v5 = st.t; // بداية العمل بقواعد v5
+  if (!st.hourly) st.hourly = st.t; // بداية فحص الدخول كل ساعة
   st.summary = summary(st);
   st.agentInfo = Object.fromEntries(Object.entries(AGENTS).map(([k, v]) => [k, { name: v.name, desc: v.desc }]));
   console.log(`processed ${n} candles`);

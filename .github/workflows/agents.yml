@@ -1,16 +1,25 @@
 name: agents
 on:
+  # GitHub يؤخر الجدول كثيراً: «كل ساعة» اشتغل فعلياً 4 إلى 5 مرات باليوم.
+  # لذلك كل تشغيل يطلب التشغيل التالي بعد ساعة (job «next»)، والجدول احتياط يعيد السلسلة لو انقطعت.
   schedule: [{cron: '12 * * * *'}]
   workflow_dispatch:
+    inputs:
+      chain: {description: 'started by the previous run', default: '0'}
 permissions:
   contents: write
   models: read
-concurrency: agents
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 14
+    concurrency: agents
     steps:
+      # تشغيل السلسلة يصل قبل نهاية الساعة بدقيقة أو اثنتين: ننتظر إغلاق شمعتها
+      - if: github.event.inputs.chain == '1'
+        run: |
+          s=$(( $(date +%s) % 3600 ))
+          if [ "$s" -ge 3300 ]; then sleep $(( 3620 - s )); fi
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: {node-version: 20}
@@ -31,3 +40,24 @@ jobs:
     if: always()
     uses: ./.github/workflows/watch.yml
     secrets: inherit
+  # السلسلة: البيئة «hourly» فيها مؤقت انتظار 57 دقيقة (Settings ← Environments ← hourly ← Wait timer). الانتظار عند GitHub ولا يحجز جهازاً.
+  next:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency: {group: agents-next, cancel-in-progress: true}
+    environment: {name: hourly, deployment: false}
+    permissions:
+      actions: write
+    steps:
+      # حمايتان من التكرار: (1) بلا مؤقت نصل هنا فوراً فلا نطلب شيئاً، (2) لو بدأ تشغيل أحدث فهو من يكمل السلسلة
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          start=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID" --jq '.run_started_at|fromdate')
+          newest=$(gh api "repos/$R/actions/workflows/agents.yml/runs?per_page=1" --jq '.workflow_runs[0].id')
+          if [ $(( $(date +%s) - start )) -lt 1800 ]; then echo "no wait timer on environment 'hourly' yet: the schedule stays in charge"; exit 0; fi
+          if [ "$newest" != "$GITHUB_RUN_ID" ]; then echo "a newer run continues the chain"; exit 0; fi
+          gh workflow run agents.yml -R "$R" --ref main -f chain=1

@@ -1,7 +1,9 @@
-// يكتب data/core.json: حالة الجزء الأساسي BTC/ETH (متوسط 50 يوماً) + علاوة Coinbase وقفزتها + علاوة العقود الدائمة (قراءة فقط). بيانات عامة مجانية بدون مفاتيح، ولا ينفذ أي صفقة.
+// يكتب data/core.json: حالة الجزء الأساسي BTC/ETH (متوسط 50 يوماً) + علاوة Coinbase وقفزتها وفترة «التبريد» بعد انتهاء القوة + علاوة العقود الدائمة (قراءة فقط). بيانات عامة مجانية بدون مفاتيح، ولا ينفذ أي صفقة.
 const fs=require('fs'),path=require('path');const OUT=path.join(__dirname,'..','data','core.json'),DAY=864e5,H4=144e5;
 // قفزة العلاوة: تشتغل عند Z ≥ 1.25 وتنطفئ عند Z ≤ 0، وتُحتسب للجزء الأساسي أول 10 أيام. نفس الأرقام في tools/backtest/plan.js
 const SURGE_ON=1.25,SURGE_OFF=0,SURGE_DAYS=10;
+// تبريد (v11): بعد انتهاء قوة السوق (BTC +10% خلال 30 يوماً أو Z ≥ 0.75) يبقى الجزء الأساسي كاش من اليوم 2 إلى اليوم 14 من آخر إغلاق يومي قوي
+const BTC30_MIN=.10,PREM_MIN=.75,COOL_FROM=2,COOL_TO=14;
 const COINS='BTC,ETH,SOL,XRP,NEAR,ADA,LINK,DOT,LTC,XLM,ATOM,BCH,UNI,AVAX,ALGO,HBAR,GRT,SUI,APT,ARB,OP,RENDER,FET,ICP,FIL,VET,STX,SEI'.split(',');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
 const get=async(u,n=4)=>{for(let k=0;k<n;k++){try{const r=await fetch(u);if(r.ok)return await r.json();console.log(r.status,u.slice(0,80))}catch(e){console.log(e.message)}if(k<n-1)await sleep(1500*(k+1))}throw new Error('fetch failed '+u.slice(0,80))};
@@ -10,9 +12,10 @@ async function premium(dBTC,now,today){
   const T1=now/1e3|0,cb=(await get(`https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?granularity=ONE_DAY&start=${T1-299*86400}&end=${T1}`)).candles;
   const m=new Map(cb.map(c=>[+c.start*1e3,+c.close])),a=dBTC.filter(x=>m.has(x[0])),p=a.map(x=>(m.get(x[0])/x[1]-1)*1e4),s=p.map((_,i)=>i<6?NaN:avg(p.slice(i-6,i+1)));
   if(a.length<67||today-a[a.length-1][0]>3*DAY)return null;
-  let on=false,n=0,since=null,ended=null,z=0,z1=null;
-  for(let i=66;i<a.length;i++){const w=s.slice(i-59,i+1),mu=avg(w),sd=Math.sqrt(avg(w.map(y=>(y-mu)**2)))||1,was=on;z1=i>66?z:null;z=(s[i]-mu)/sd;if(z>=SURGE_ON)on=true;else if(z<=SURGE_OFF)on=false;const b0=was&&n<=SURGE_DAYS;n=on?n+1:0;if(on&&!was)since=a[i][0]+DAY;if(b0&&!(on&&n<=SURGE_DAYS))ended=a[i][0]+DAY}
-  return {z:+z.toFixed(3),z1:z1==null?null:+z1.toFixed(3),bps:+s[s.length-1].toFixed(2),day:a[a.length-1][0],on,since:on?since:null,days:n,boost:on&&n<=SURGE_DAYS,until:on?since+SURGE_DAYS*DAY:null,ended}}
+  const c30=new Map(dBTC);let on=false,n=0,since=null,ended=null,z=0,z1=null,strong=null,cool=false,coolSince=null,coolEnded=null;
+  for(let i=66;i<a.length;i++){const w=s.slice(i-59,i+1),mu=avg(w),sd=Math.sqrt(avg(w.map(y=>(y-mu)**2)))||1,was=on;z1=i>66?z:null;z=(s[i]-mu)/sd;if(z>=SURGE_ON)on=true;else if(z<=SURGE_OFF)on=false;const b0=was&&n<=SURGE_DAYS;n=on?n+1:0;if(on&&!was)since=a[i][0]+DAY;if(b0&&!(on&&n<=SURGE_DAYS))ended=a[i][0]+DAY;
+    const end=a[i][0]+DAY,b=c30.get(a[i][0]-30*DAY),st=(b>0&&a[i][1]/b-1>=BTC30_MIN)||z>=PREM_MIN;if(st)strong=end;const d=strong?(end-strong)/DAY:1e9,cw=cool;cool=!st&&d>=COOL_FROM&&d<=COOL_TO&&!(on&&n<=SURGE_DAYS);if(cool&&!cw)coolSince=end;if(cw&&!cool)coolEnded=end}
+  return {z:+z.toFixed(3),z1:z1==null?null:+z1.toFixed(3),bps:+s[s.length-1].toFixed(2),day:a[a.length-1][0],on,since:on?since:null,days:n,boost:on&&n<=SURGE_DAYS,until:on?since+SURGE_DAYS*DAY:null,ended,cool,strong,coolFrom:strong?strong+COOL_FROM*DAY:null,coolUntil:strong?strong+(COOL_TO+1)*DAY:null,coolSince,coolEnded}}
 // علاوة العقود الدائمة عن السعر الفوري (OKX): لكل عملة متوسط آخر 24 ساعة ناقص متوسط 7 أيام بنقطة الأساس، ثم وسيط العملات. هبوطها يعني أن المتداولين يخرجون
 async function perp(now){
   const last=Math.floor(now/H4)*H4-H4,d=[];

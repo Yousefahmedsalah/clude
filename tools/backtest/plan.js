@@ -1,4 +1,5 @@
-// اختبار الخطة الكاملة قبل/بعد (2019–2026): جزء أساسي BTC/ETH (متوسط 50 يوماً) + علاوة Coinbase + صفقات سريعة بقاعدة «قوة الإشارة» v10.
+// اختبار الخطة الكاملة قبل/بعد (2019–2026): جزء أساسي BTC/ETH (متوسط 50 يوماً) + علاوة Coinbase + صفقات سريعة بقاعدة «قوة الإشارة» v11.
+// جديد v11: «تبريد» للجزء الأساسي: بعد انتهاء قوة السوق، من اليوم 2 إلى 14، يبقى BTC وETH كاش ولو كانا فوق متوسط 50 يوماً (ما عدا أول 10 أيام من قفزة علاوة Coinbase). هذه الفترة كانت الأضعف: 36 من 61 فترة خاسرة منذ 2018.
 // جديد v10: (1) «ارتداد» تعمل أيضاً عند «التجميع»: السوق عادي، ومتوسط العملات تحت قمة 30 يوماً بـ33% أو أكثر، وعلاوة Coinbase فوق معتادها قليلاً (Z ≥ 0.25). نفس الحجم والخروج والشراء الثاني.
 //           (2) «ارتداد» بنوعيها لا تعمل لو BTC طالع أكثر من 1% خلال 24 ساعة (القفزة بدأت من دوننا).
 //           (3) «سوق هادي بعد صعود»: تذبذب آخر 24 ساعة ليس أعلى من معتاد 5 أيام بـ20%، وBTC طالع خلال 7 أيام. القوية تصير «مساندة» صغيرة، والعادية تُلغى.
@@ -35,6 +36,8 @@ const syms=Object.keys(X),at=(A,t)=>Math.round((t-A.B[0].t)/H4);
 // ===== الجزء الأساسي: إغلاق يومي 00:00 UTC مقابل متوسط 50 يوماً، بهامش 1% لتقليل الدخول والخروج الكاذب =====
 const CORE={};for(const s of ['BTC','ETH']){const A=X[s],T=[],C=[];for(let i=Math.round((Math.ceil(A.t0/DAY)*DAY-A.t0)/H1);i+23<A.n;i+=24){T.push(A.t0+i*H1);C.push(A.c[i+23])}const ma=sma(C,50);let on=0;CORE[s]={T,C,ma,on:C.map((c,i)=>on=isFinite(ma[i])?(c>ma[i]*1.01?1:c<ma[i]*.99?0:on):0)}}
 const dayIdx=(D,t)=>Math.round((t-D.T[0])/DAY);
+// ===== تبريد (v11): أيام بعد انتهاء قوة السوق. القوة عند الإغلاق اليومي: BTC طالع 10% أو أكثر خلال 30 يوماً أو Z ≥ 0.75. من اليوم 2 إلى 14 بعد آخر إغلاق قوي يبقى الأساسي كاش =====
+const COOL_FROM=2,COOL_TO=14,cooling=z=>{const C=CORE.BTC.C;let last=-1e9;return C.map((c,i)=>{const st=(i>=30&&c/C[i-30]-1>=.10)||z[i]>=.75;if(st)last=i;const d=i-last;return !st&&d>=COOL_FROM&&d<=COOL_TO?1:0})};
 // ===== علاوة العقود الدائمة (وسيط العملات: متوسط 24 ساعة - متوسط 7 أيام) من perp-med.json =====
 const PM=JSON.parse(fs.readFileSync(require('path').join(__dirname,'perp-med.json'))),perpAt=t=>{const v=PM.v[Math.floor((t-PM.t0)/H4+1e-6)];return v==null?null:v};
 // ===== قفزة علاوة Coinbase: تشتغل عند Z ≥ 1.25، تنطفئ عند Z ≤ 0، وتُحتسب للأساسي أول 10 أيام فقط =====
@@ -44,12 +47,12 @@ async function premium(){const f=`${DIR}/cb_BTC-USD.json`;let a=fs.existsSync(f)
   if(!a){a=[];const T1=Date.now()/1e3;for(let t=CORE.BTC.T[0]/1e3;t<T1;t+=300*86400){const r=await fetch(`https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?granularity=ONE_DAY&start=${t}&end=${Math.min(T1,t+299*86400)|0}`);if(!r.ok)throw new Error('coinbase '+r.status);for(const c of (await r.json()).candles)a.push([+c.start*1e3,+c.open,+c.close])}fs.writeFileSync(f,JSON.stringify(a.sort((x,y)=>x[0]-y[0])))}
   const m=new Map(a.map(x=>[Math.floor(x[0]/DAY)*DAY,x[2]]));let last=0;const p=sma(CORE.BTC.T.map((t,i)=>m.has(t)?last=(m.get(t)/CORE.BTC.C[i]-1)*1e4:last),7);
   return p.map((x,i)=>{if(i<66)return 0;const w=p.slice(i-59,i+1),mu=w.reduce((q,y)=>q+y,0)/60,sd=Math.sqrt(w.reduce((q,y)=>q+(y-mu)**2,0)/60)||1;return (x-mu)/sd})}
-function market(z){const SG=surge(z),M=[],T0=Math.min(...syms.map(s=>X[s].B[0].t)),T1=Math.max(...syms.map(s=>X[s].B[X[s].N-1].t));
+function market(z){const SG=surge(z),CD=cooling(z),M=[],T0=Math.min(...syms.map(s=>X[s].B[0].t)),T1=Math.max(...syms.map(s=>X[s].B[X[s].N-1].t));
   for(let t=T0;t<=T1;t+=H4){const a=[];for(const s of syms){const A=X[s],i=at(A,t);if(i<205||i>=A.N)continue;const c=A.C[i],b=A.B[i],r=n=>c/A.C[i-n]-1;let v1=0,v4=0;for(let j=i-23;j<=i;j++)v1+=A.lr[j]**2;for(let j=i-20;j<=i;j++)v4+=(A.lr[j]+A.lr[j-1]+A.lr[j-2]+A.lr[j-3])**2;
       a.push({s,i,t,c,atr:A.atr[i],r6:r(6),r12:r(12),r18:r(18),r42:r(42),up:c>A.e50[i]?1:0,rsi:A.rsi[i],rv:Math.log(b.v/(A.vma[i]||1)+.1),flow:A.tbr[i]-A.tbr12[i],tbr6:isFinite(A.tbr6[i])?A.tbr6[i]:.5,clv:A.clv[i],tbr12:A.tbr12[i],dh:c/A.h180[i]-1,bos:c>A.B[i-1].h?1:0,bull:c>b.o,g6:A.gk6[i],g30:A.gk30[i],vr:(v4/21)/(4*(v1/24)||1e-12)})}
     if(a.length<8){M.push(null);continue}const mean=k=>a.reduce((x,f)=>x+f[k],0)/a.length,bullBreadth=a.reduce((x,f)=>x+(f.bull?1:0),0)/a.length;
     const m={t,a,r6:mean('r6'),r12:mean('r12'),r18:mean('r18'),r42:mean('r42'),vt:Math.sqrt(mean('g6')/mean('g30')),b50:mean('up'),vr:mean('vr'),bullBreadth,tbrMkt:mean('tbr6'),dhm:mean('dh')};{const b=X.BTC,i=at(b,t),q=n=>i>=180&&i<b.N?b.C[i]/b.C[i-n]-1:0;m.b180=q(180);m.b7d=q(42);m.b24=q(6)}
-    const d=dayIdx(CORE.BTC,Math.floor((t+H4)/DAY)*DAY-DAY);m.z=d>=0&&d<z.length?z[d]:0;m.surge=d>=0&&d<z.length?SG[d]:0;m.perp=perpAt(t);m.daily=(t+H4)%DAY<H4;a.slice().sort((x,y)=>x.g30-y.g30).forEach((f,j)=>f.rank=j/(a.length-1));
+    const d=dayIdx(CORE.BTC,Math.floor((t+H4)/DAY)*DAY-DAY);m.z=d>=0&&d<z.length?z[d]:0;m.surge=d>=0&&d<z.length?SG[d]:0;m.cool=d>=0&&d<z.length?CD[d]:0;m.perp=perpAt(t);m.daily=(t+H4)%DAY<H4;a.slice().sort((x,y)=>x.g30-y.g30).forEach((f,j)=>f.rank=j/(a.length-1));
     for(const f of a){const re=f.r6-m.r6;f.idio=f.r18-m.r18<-.07&&m.r18>-.02;
       f.alpha=-.005+.021*(m.vt-1)-.026*m.r18+.003*f.rv+.012*re+.003*f.bos+.008*f.flow+(f.bos&&m.r12<-.025&&(f.r12<-.085||f.r18<-.105)?.01:0)+(m.vr>1.08&&m.b50>=.55&&re>.02&&f.bos&&f.rsi>=50&&f.rsi<=68&&f.flow>=.005?.009:0);
       f.rankScore=(f.tbr6-.5)*2+(m.bullBreadth-.5)*.5-.3*f.rank-.2*re}M.push(m)}return M}
@@ -100,7 +103,9 @@ const V9={...V8,add:.75};
 // v10: ارتداد عند «التجميع» أيضاً وليس بعد صعود BTC، وتصغير القوية وإلغاء العادية بالسوق الهادي بعد صعود، وإلغاء العادية مع علاوة سالبة
 const ACC_Z=.25,ACC_DH=-.33,REB_B24=.01,CALM_VT=1.2,WEAK_Z=-.7;
 const isAcc=m=>!strength(m)&&m.z>=ACC_Z&&m.dhm<=ACC_DH,isReb10=m=>(isReb(m)||isAcc(m))&&m.b24<=REB_B24,isCalm=m=>m.vt<=CALM_VT&&m.b7d>0;
-const NEW={...V9,v10:true};
+const V10={...V9,v10:true};
+// v11: تبريد الجزء الأساسي بعد انتهاء القوة. أول 10 أيام من قفزة العلاوة تبقى داخل
+const NEW={...V10,coolCore:true};
 // ===== محفظة واحدة تتشارك رأس المال =====
 function run(M,o,from,to){const a=Date.parse(from),b=Date.parse(to),COST=.0015;let cash=1,pk=1,dd=0,last=1,used=0,nb=0,nAdd=0;const pos={},cool={},q={BTC:0,ETH:0},in0={},yr={},fast=[],bySt=[[],[],[],[],[],[],[],[],[]],core=[],rs=[];
   M.forEach((m,k)=>{if(!m||m.t<a||m.t>=b)return;const now=m.t+H4,px=s=>X[s].C[Math.min(at(X[s],m.t),X[s].N-1)],Y=yr[new Date(m.t).getUTCFullYear()]??={s:last,n:0,w:0,sum:0};
@@ -108,7 +113,7 @@ function run(M,o,from,to){const a=Date.parse(from),b=Date.parse(to),COST=.0015;l
     if(o.add)for(const s in pos){const p=pos[s],x=p.ad;if(!x||x.t>now)continue;p.ad=null;const e=eq(),amt=Math.min(cash,Math.max(0,e*o.add-fu()),e*EXTRA_SLOT);if(amt<e*EXTRA_SLOT*.5)continue;cash-=amt;p.b={amt,...x};nAdd++}
     for(const s in pos)if(pos[s].r.tx<=now&&!(pos[s].b&&pos[s].b.r.tx>now)){const p=pos[s],b=p.b,got=p.amt*p.r.cash+(b?b.amt*b.r.cash:0),pct=b?(got/(p.amt+b.amt)-1)*100:p.r.pct;cash+=got;fast.push(pct);bySt[p.st].push(pct);if(p.st===7)bySt[5].push(pct);Y.n++;Y.sum+=pct;if(pct>0)Y.w++;cool[s]=k+(o.lossCool&&pct<-1.5?6:2);delete pos[s]}
     let e=eq();
-    if(o.core&&m.daily)for(const s of ['BTC','ETH']){const D=CORE[s],i=dayIdx(D,now-DAY);if(i<51)continue;const g=(D.on[i]||(o.surge&&m.surge)?1:0)*o.core/2,w=q[s]*px(s)/e;if(Math.abs(g-w)<.1*o.core&&!(g===0&&w>0))continue;
+    if(o.core&&m.daily)for(const s of ['BTC','ETH']){const D=CORE[s],i=dayIdx(D,now-DAY);if(i<51)continue;const g=((o.surge&&m.surge)||(D.on[i]&&!(o.coolCore&&m.cool))?1:0)*o.core/2,w=q[s]*px(s)/e;if(Math.abs(g-w)<.1*o.core&&!(g===0&&w>0))continue;
       if(g>w){const d=Math.min((g-w)*e,cash);if(d<.02*e)continue;if(!q[s])in0[s]=px(s);cash-=d;q[s]+=d*(1-COST)/px(s)}else{const x=g===0?q[s]:Math.min(q[s],(w-g)*e/px(s));q[s]-=x;cash+=x*px(s)*(1-COST);if(g===0){core.push((px(s)/in0[s]*(1-COST)**2-1)*100)}}}
     e=eq();const crash=(o.v3&&m.vt>1.6&&m.bullBreadth<.55)||(o.perpMin!=null&&!strength(m)&&m.perp!=null&&m.perp<o.perpMin)||(o.v10&&!strength(m)&&(m.z<WEAK_Z||isCalm(m))),kMin=o.extraMin&&strength(m)&&m.b50<EXTRA_B50?o.extraMin:.008;
     const dip=!!o.dip&&(o.v8?isDip8:isDip)(m),reb=!!o.reb&&(o.v10?isReb10:isReb)(m),mid=(!!o.v8&&isMid(m))||(!!o.v10&&strength(m)>0&&isCalm(m)),big=x=>x.dip||x.reb||(x.k>=.008&&!mid); // mid: القوية تصير مساندة. big: ليست مساندة
@@ -119,12 +124,12 @@ function run(M,o,from,to){const a=Date.parse(from),b=Date.parse(to),COST=.0015;l
     e=eq();used+=1-cash/e;nb++;pk=Math.max(pk,e);dd=Math.max(dd,1-e/pk);Y.e=e;if(m.daily){rs.push(e/last-1);last=e}});
   const n=rs.length,mu=rs.reduce((x,y)=>x+y,0)/n,sd=Math.sqrt(rs.reduce((x,y)=>x+(y-mu)**2,0)/n),sum=v=>v.reduce((x,y)=>x+y,0),W=v=>v.filter(x=>x>0),gl=-sum(fast.filter(x=>x<=0));
   return {cagr:(last**(365.25/n)-1)*100,tot:(last-1)*100,dd:dd*100,sharpe:mu/sd*Math.sqrt(365),used:used/nb*100,n:fast.length,win:W(fast).length/fast.length*100,avg:sum(fast)/fast.length,pf:sum(W(fast))/gl,core,yr,bySt,nAdd}}
-module.exports={X,CORE,premium,market,run,trade,second,REB_ADD,OLD,V2,V3,V4,V5,V6,V7,V8,V9,NEW,at,dayIdx,strength,surge,perpAt,isDip,isDip8,isMid,isReb,isReb10,isAcc,isCalm,WEAK_Z,DIP_REL};
+module.exports={X,CORE,premium,market,run,trade,second,REB_ADD,OLD,V2,V3,V4,V5,V6,V7,V8,V9,V10,NEW,at,dayIdx,strength,surge,cooling,perpAt,isDip,isDip8,isMid,isReb,isReb10,isAcc,isCalm,WEAK_Z,DIP_REL};
 if(require.main===module)(async()=>{const z=await premium(),M=market(z),f=(x,d=1)=>(x>=0?'+':'')+x.toFixed(d);
   const say=(n,r)=>console.log(n.padEnd(10),`سنوي ${f(r.cagr)}% (تراكمي ${f(r.tot)}%) · أقصى تراجع ${r.dd.toFixed(0)}% · شارب ${r.sharpe.toFixed(2)} | سريعة ${r.n}: ربح ${r.win.toFixed(1)}% متوسط ${f(r.avg,2)}% معامل ${r.pf.toFixed(2)}`+(r.core.length?` | أساسية ${r.core.length}: ربح ${(r.core.filter(x=>x>0).length/r.core.length*100).toFixed(0)}% متوسط ${f(r.core.reduce((x,y)=>x+y,0)/r.core.length)}%`:''));
-  for(const w of [['2019-03-15','2022-01-01'],['2022-01-01','2025-01-01'],['2025-01-01','2027-01-01'],['2022-01-01','2027-01-01'],['2019-03-15','2027-01-01']]){console.log('\n'+w.join(' → '));say('v1',run(M,OLD,...w));say('v2',run(M,V2,...w));say('v3.1',run(M,V3,...w));say('v4',run(M,V4,...w));say('v5',run(M,V5,...w));say('v6',run(M,V6,...w));say('v7',run(M,V7,...w));say('v8',run(M,V8,...w));say('السابق v9',run(M,V9,...w));say('الحالي v10',run(M,NEW,...w))}
-  const W19=['2019-03-15','2027-01-01'],W22=['2022-01-01','2027-01-01'],P3=run(M,V9,...W19),P4=run(M,NEW,...W19),R3=run(M,V9,...W22),R4=run(M,NEW,...W22),A=P3.yr,B=P4.yr,r1=(x,d=1)=>+x.toFixed(d);
-  console.log('\nالسنة | صفقات v9 → v10 | ربح% v10 | v9 | v10');
+  for(const w of [['2019-03-15','2022-01-01'],['2022-01-01','2025-01-01'],['2025-01-01','2027-01-01'],['2022-01-01','2027-01-01'],['2019-03-15','2027-01-01']]){console.log('\n'+w.join(' → '));say('v1',run(M,OLD,...w));say('v2',run(M,V2,...w));say('v3.1',run(M,V3,...w));say('v4',run(M,V4,...w));say('v5',run(M,V5,...w));say('v6',run(M,V6,...w));say('v7',run(M,V7,...w));say('v8',run(M,V8,...w));say('v9',run(M,V9,...w));say('السابق v10',run(M,V10,...w));say('الحالي v11',run(M,NEW,...w))}
+  const W19=['2019-03-15','2027-01-01'],W22=['2022-01-01','2027-01-01'],P3=run(M,V10,...W19),P4=run(M,NEW,...W19),R3=run(M,V10,...W22),R4=run(M,NEW,...W22),A=P3.yr,B=P4.yr,r1=(x,d=1)=>+x.toFixed(d);
+  console.log('\nالسنة | صفقات v10 → v11 | ربح% v11 | v10 | v11');
   for(const y in B)console.log(y,'|',A[y].n,'→',B[y].n,'|',(B[y].w/B[y].n*100).toFixed(1),'|',f((A[y].e/A[y].s-1)*100),'|',f((B[y].e/B[y].s-1)*100));
   const cls=r=>r.bySt.map(a=>({n:a.length,win:a.length?r1(a.filter(x=>x>0).length/a.length*100):0,avg:a.length?r1(a.reduce((x,y)=>x+y,0)/a.length,2):0}));
   console.log('\nحسب القوة (عادية/قوية/قوية جداً/مساندة/هبطة/ارتداد/مساندة بعلاوة متوسطة/ارتداد تجميع/مساندة بسوق هادي) منذ 2022:',JSON.stringify(cls(R4)),'\nمنذ 2019:',JSON.stringify(cls(P4)));
