@@ -12,7 +12,7 @@ const COINS = [
   'ALGO','HBAR','GRT','SUI','APT','ARB','OP','RENDER','FET','ICP','FIL','VET','STX','SEI'
 ];
 const START = 500, FEE = 0.001, SLIP = 0.0005, MAXPOS = 4, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v8): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد الحجم والهدف والمدة لكل الوكلاء والفريق.
+// قوة الإشارة (v9): شرطان لحالة السوق، وكل شرط متحقق = درجة. القوة تحدد الحجم والهدف والمدة لكل الوكلاء والفريق.
 // نفس الأرقام في index.html وtools/bybit-bot.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75;
 // v5: PERP_MIN حد علاوة العقود الدائمة للإشارة العادية. EXTRA_*: بالسوق القوي بعد تراجع (أقل من نصف العملات فوق EMA50) نقبل درجة 6 إلى 8 بحجم صغير وبحد أقصى 3 صفقات (st = 3)
@@ -22,6 +22,8 @@ const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15;
 // v8 (m.mid): القوة 1 من علاوة Coinbase وحدها وبدرجة متوسطة (Z بين 0.75 و1.25). كانت أضعف فئة، فإشاراتها st = 3 بحجم EXTRA_SIZE وضمن حد EXTRA_MAX للفريق
 // v7 ارتداد (st = 5): بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم وخروج العادية، بلا شرط شمعة خضراء ولا درجة إشارة (الشرح في index.html)
 const REB_MIN = -0.25;
+// v9 الشراء الثاني للارتداد: أمر Limit بنفس المبلغ عند (سعر الدخول - 1.5×ATR) بنفس الوقف والأهداف والمدة. يُلغى إذا وصل السعر الهدف 1 قبله
+const REB_ADD = 1.5;
 const STOP_ATR = 2.8, WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
 
 function loadCoreFile() {
@@ -287,8 +289,21 @@ function openPos(e, amt, a, st, t) {
   const X = planOf(st);
   return {
     q: amt * (1 - FEE) / e, e, cost: amt, cost0: amt, got: 0, hit1: false, t0: t, hi: e, atr: a, st, stop: e - a * STOP_ATR,
-    tp1: X.tp1ATR ? e + a * X.tp1ATR : 0, tp: e + a * (X.tp1ATR ? X.tp2ATR : X.tpATR), holdH: X.holdH
+    tp1: X.tp1ATR ? e + a * X.tp1ATR : 0, tp: e + a * (X.tp1ATR ? X.tp2ATR : X.tpATR), holdH: X.holdH,
+    ...(X.tp1ATR ? { be: e + a * X.beATR } : {}), ...(st === 5 ? { add: e - a * REB_ADD } : {})
   };
+}
+// الشراء الثاني المعلق: ينفذ إذا لمست شمعة الساعة مستواه. room أعلى مبلغ مسموح الآن. لو لمست الشمعة الوقف أيضاً تُحسب الخسارة على المبلغين
+function stepAdd(acct, p, K, room) {
+  if (!p.add) return;
+  if (K[3] > p.stop && K[2] >= p.tp1) { p.add = 0; return; }
+  if (K[3] > p.add) return;
+  const e = Math.min(p.add, K[1]) * (1 + SLIP), amt = Math.min(acct.cash, room, p.cost0);
+  p.add = 0;
+  if (amt < p.cost0 * 0.5) return;
+  const q = amt * (1 - FEE) / e;
+  acct.cash -= amt;
+  p.e = (p.e * p.q + e * q) / (p.q + q); p.q += q; p.cost += amt; p.cost0 += amt; p.n = 2;
 }
 // الخروج كل ساعة. كل مركز يحمل أهدافه ومدته معه، فلا تتغير صفقة مفتوحة إذا تغيرت القواعد
 function stepExit(acct, s, p, K, t) {
@@ -300,7 +315,7 @@ function stepExit(acct, s, p, K, t) {
     const pct = +((tot / c0 - 1) * 100).toFixed(2);
     acct.trades.push({
       s, t0: p.t0, t1: t, e: +p.e.toFixed(6), x: +xPx.toFixed(6),
-      pnl: +(tot - c0).toFixed(2), pct, why, by: p.by, st: p.st, stop: p.stop, tp: p.tp
+      pnl: +(tot - c0).toFixed(2), pct, why, by: p.by, st: p.st, stop: p.stop, tp: p.tp, ...(p.n ? { n: p.n } : {})
     });
     acct.cool[s] = t;
     if (pct < -1.5) acct.coolLoss[s] = t;
@@ -318,7 +333,7 @@ function stepExit(acct, s, p, K, t) {
     p.q -= q1;
     p.cost *= 0.5;
     p.hit1 = true;
-    p.stop = Math.max(p.stop, p.e + WEAK.beATR * p.atr);
+    p.stop = Math.max(p.stop, p.be || p.e + WEAK.beATR * p.atr);
     if (p.tp && K[2] >= p.tp) {
       finish(Math.max(p.tp, K[1]), 'الهدفان 1+2');
       return;
@@ -365,6 +380,7 @@ function step(st, P, t, coreFile, intelFile) {
     for (const s of Object.keys(A.pos)) {
       if (!(s in I)) continue;
       const p = A.pos[s], K = P[s].K[I[s]];
+      stepAdd(A, p, K, Infinity);
       stepExit(A, s, p, K, t);
     }
     // 2) الدخول عند إغلاق شمعة 4 ساعات فقط
@@ -402,6 +418,11 @@ function step(st, P, t, coreFile, intelFile) {
     // 1) فحص خروج الصفقات السريعة (لا يمس مراكز p.core الأساسية)
     for (const s of Object.keys(T.pos)) {
       if (!(s in I) || T.pos[s].core) continue;
+      if (T.pos[s].add) {
+        let eqA = T.cash, used = 0;
+        for (const y in T.pos) { eqA += T.pos[y].q * (y in I ? px(y) : T.pos[y].e); if (!T.pos[y].core) used += T.pos[y].cost; }
+        stepAdd(T, T.pos[s], P[s].K[I[s]], Math.max(0, eqA * TEAM.strongCap - used));
+      }
       stepExit(T, s, T.pos[s], P[s].K[I[s]], t);
     }
     // 2) إدارة الجزء الأساسي BTC وETH عند الإغلاق اليومي 00:00 UTC أو توفر core.json

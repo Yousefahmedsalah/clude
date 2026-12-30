@@ -30,7 +30,7 @@ const CORE_SHARE = Math.min(0.8, Math.max(0, Number(process.env.CORE_SHARE ?? 0.
 const MAX_POS = Math.min(10, Math.max(1, Number(process.env.MAX_POS || 5) || 5));
 const MAX_DD_PCT = Math.min(50, Math.max(3, Number(process.env.MAX_DD_PCT || 15) || 15));
 const COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v8). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
+// قوة الإشارة (v9). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3; // st = 3 للصفقة الصغيرة الإضافية
 const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء الهبطة: السوق نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً أو القوة 2. حجم وخروج القوية (الشرح في index.html)
@@ -38,6 +38,7 @@ const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء اله�
 // GitHub لا يشغّل البوت كل ساعة فعلياً، فقد تفوته شمعة. الإشارة القوية من شمعة فاتته تبقى صالحة 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2% (نفس قاعدة الموقع)
 const LATE_H = 12, DRIFT_MAX = 0.022;
 const REB_MIN = -0.25; // st = 5 ارتداد: بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم وخروج العادية (الشرح في index.html)
+const REB_ADD = 1.5; // الارتداد على شراءين متساويين: الثاني إذا نزل السعر 1.5×ATR تحت سعر الإشارة قبل الهدف 1، بنفس الوقف والهدفين. البوت يفحصه كل ساعة
 const WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
 const STRONG_SLOT = Math.min(0.25, 0.5 * (1 - CORE_SHARE)); // حصة الصفقة القوية من الميزانية
 const minUsd = inst => Math.max(6, inst.minOrderAmt * 1.1);
@@ -502,7 +503,7 @@ async function fetchIntel() {
 }
 
 (async () => {
-  console.log(`=== Bybit Quant Spot Bot v8 (signal strength + dip + rebound) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
+  console.log(`=== Bybit Quant Spot Bot v9 (signal strength + dip + rebound in 2 buys) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
   const st = loadState();
   if (!st.cool) st.cool = {};
   if (!st.coolLoss) st.coolLoss = {};
@@ -554,7 +555,7 @@ async function fetchIntel() {
   const roomUsd = () => Math.max(0, budgetBase - coreUsed() - fastUsed());
   const closeTrade = (sym, p, pct, x, why) => {
     st.realized = (st.realized || 0) + (p.cost0 || p.cost) * pct / 100;
-    st.trades.push({ s: sym, t0: p.t0, t1: now, e: p.e, x, pct: +pct.toFixed(2), why, st: p.st });
+    st.trades.push({ s: sym, t0: p.t0, t1: now, e: p.e, x, pct: +pct.toFixed(2), why, st: p.st, ...(p.n ? { n: p.n } : {}) });
   };
   {
     let pnl = st.realized || 0;
@@ -567,6 +568,63 @@ async function fetchIntel() {
     st.killed = ddPct >= MAX_DD_PCT;
     if (st.killed) console.warn(`[KILL SWITCH] Bot drawdown ${ddPct.toFixed(1)}% >= ${MAX_DD_PCT}% — pausing new buys!`);
   }
+
+  // شراء سريع بوقف مؤكد على المنصة. العادية: أمران (نصف لكل هدف) على خوادم Bybit مباشرة. القوية: أمر واحد بهدف واحد
+  // own0: كمية البوت من نفس العملة قبل هذا الشراء (الشراء الثاني للارتداد)، والوقف يغطي الكميتين
+  const buyFast = async (s, inst, livePx, spend, stop, tp1, tp, own0 = 0) => {
+    const canSplit = !!tp1 && spend >= 2 * minUsd(inst), base = LIVE && API_KEY ? heldOf(s) : 0;
+    const stops0 = LIVE && own0 ? (await botStops(inst, stop)).length : 0;
+    let cost = 0, ord1 = null, ord2 = null;
+    if (canSplit) {
+      const half = +(spend * 0.5).toFixed(2);
+      ord1 = await placeSpotBuy(inst, half, livePx, stop, tp1);
+      if (ord1) {
+        cost = half;
+        ord2 = await placeSpotBuy(inst, +(spend - half).toFixed(2), livePx, stop, tp);
+        if (ord2) cost += +(spend - half).toFixed(2);
+      }
+    } else {
+      ord1 = await placeSpotBuy(inst, spend, livePx, stop, tp1 || tp);
+      if (ord1) cost = spend;
+    }
+    if (!(cost > 0)) return null;
+    let qty = cost / livePx, split = !!(ord1 && ord2);
+    if (LIVE) {
+      // نسجل ما اشتُري فعلاً، ونلغي الباقي من الأمر، ونتأكد أن الوقف موجود على المنصة. إذا تعذر الوقف نبيع فوراً
+      const want = qty;
+      for (let i = 0; i < 4; i++) {
+        await sleep(700);
+        try { wallet = await getWallet(); } catch (e) { }
+        if (heldOf(s) - base >= want * 0.97) break;
+      }
+      for (const o of [ord1, ord2]) if (o) { try { await bybitReq('POST', '/v5/order/cancel', { category: 'spot', symbol: inst.symbol, orderId: o.orderId }, true); } catch (e) { } }
+      try { wallet = await getWallet(); } catch (e) { }
+      qty = Math.min(want, Math.max(0, heldOf(s) - base));
+      if (qty < inst.minOrderQty || qty * livePx < 1) { console.log(`[NOT FILLED] ${s}: buy order was not filled, cancelled`); return null; }
+      cost = qty * livePx;
+      try {
+        await ensureStop(inst, own0 + qty, stop);
+        split = split && (await botStops(inst, stop)).length - stops0 > 1; // هدف لكل نصف على المنصة
+      }
+      catch (e) {
+        console.warn(`[NO STOP] ${s}: could not place a stop (${e.message}), selling back`);
+        try {
+          if (own0) {
+            // الشراء الثاني: نبيع الجزء غير المحمي منه فقط، ولا نلمس أوامر الشراء الأول
+            const cov = (await botStops(inst, stop)).reduce((a, o) => a + Number(o.leavesQty || o.qty || 0), 0), un = Math.min(qty, Math.max(0, own0 + qty - cov));
+            await placeSpotSell(inst, un, 'تعذر وضع الوقف للشراء الثاني');
+            wallet = await getWallet(); qty -= un; cost = qty * livePx;
+            if (qty < inst.minOrderQty || cost < 1) return null;
+          } else {
+            await placeSpotSell(inst, qty, 'تعذر وضع الوقف', stop);
+            wallet = await getWallet(); st.cool[s] = now; saveState(st); return null;
+          }
+        }
+        catch (e2) { console.warn(`[SELL WARN] ${s}: ${e2.message}, will retry next hour`); }
+      }
+    } else wallet.usdtFree -= cost;
+    return { cost, qty, base, split, ord1, ord2 };
+  };
 
   // 5) إدارة الصفقات السريعة المفتوحة. كل صفقة تحمل هدفها ووقفها ومدتها من وقت الدخول
   for (const sym of Object.keys(st.pos)) {
@@ -628,6 +686,25 @@ async function fetchIntel() {
       saveState(st);
       if (!LIVE) wallet.usdtFree += p.cost * (livePx / p.e);
     }
+  }
+  if (LIVE && API_KEY && Object.values(st.pos).some(p => p.add)) { try { wallet = await getWallet(); } catch (e) { } }
+  // الشراء الثاني للارتداد: إذا نزل السعر لمستواه قبل الهدف 1 نشتري نفس المبلغ بنفس الوقف والهدفين وما بقي من المدة
+  for (const sym of Object.keys(st.pos)) {
+    const p = st.pos[sym], inst = instMap[sym], livePx = pxOf(sym);
+    if (!p.add || !inst || !(livePx > 0)) continue;
+    if (p.hit1 || livePx >= (p.tp1 || p.tp)) { p.add = 0; continue; }
+    if (livePx > p.add || livePx <= p.stop + 0.3 * p.atr || st.killed) continue;
+    const want = p.cost0 || p.cost, spend = Math.min(wallet.usdtFree * 0.995, budgetBase * (1 - CORE_SHARE / 2) - fastUsed(), roomUsd(), want);
+    p.add = 0;
+    // لازم يكون بنفس شكل الأول (هدف واحد أو هدفان) حتى تبقى متابعة الهدف 1 صحيحة
+    if (spend < Math.max(want * 0.5, minUsd(inst)) || (p.split && spend < 2 * minUsd(inst))) { console.log(`[SKIP 2ND BUY] ${sym}: not enough free budget`); saveState(st); continue; }
+    console.log(`[2ND BUY] ${sym}: price reached the second rebound level`);
+    const r = await buyFast(sym, inst, livePx, spend, p.sl0 || p.stop, p.split ? p.tp1 : 0, p.tp, ownQty(sym, p));
+    if (r) {
+      p.e = (p.e * p.qty + livePx * r.qty) / (p.qty + r.qty);
+      p.q0 = (p.q0 || p.qty) + r.qty; p.qty += r.qty; p.cost += r.cost; p.cost0 = want + r.cost; p.n = 2;
+    }
+    saveState(st);
   }
   if (LIVE && API_KEY) { try { wallet = await getWallet(); } catch (e) { } }
 
@@ -760,49 +837,13 @@ async function fetchIntel() {
       const p0 = late ? q.c4 : livePx; // المتأخرة: الوقف والهدف من سعر الإشارة كما في الموقع
       if (late) console.log(`[LATE] ${s}: strong signal from ${age.toFixed(1)}h ago is still valid`);
       const stop = p0 - q.atr4 * STOP_ATR, tp1 = plan.tp1ATR ? p0 + q.atr4 * plan.tp1ATR : 0, tp = p0 + q.atr4 * (plan.tp1ATR ? plan.tp2ATR : plan.tpATR);
-      // العادية: أمران (نصف لكل هدف) على خوادم Bybit مباشرة. القوية: أمر واحد بهدف واحد. والوقف على المنصة في كل الحالات
-      const canSplit = !!tp1 && spend >= 2 * minUsd(inst), base = LIVE && API_KEY ? heldOf(s) : 0;
-      let cost = 0, ord1 = null, ord2 = null;
-      if (canSplit) {
-        const half = +(spend * 0.5).toFixed(2);
-        ord1 = await placeSpotBuy(inst, half, livePx, stop, tp1);
-        if (ord1) {
-          cost = half;
-          ord2 = await placeSpotBuy(inst, +(spend - half).toFixed(2), livePx, stop, tp);
-          if (ord2) cost += +(spend - half).toFixed(2);
-        }
-      } else {
-        ord1 = await placeSpotBuy(inst, spend, livePx, stop, tp1 || tp);
-        if (ord1) cost = spend;
-      }
-      if (!(cost > 0)) continue;
-      let qty = cost / livePx, split = !!(ord1 && ord2);
-      if (LIVE) {
-        // نسجل ما اشتُري فعلاً، ونلغي الباقي من الأمر، ونتأكد أن الوقف موجود على المنصة. إذا تعذر الوقف نبيع فوراً
-        const want = qty;
-        for (let i = 0; i < 4; i++) {
-          await sleep(700);
-          try { wallet = await getWallet(); } catch (e) { }
-          if (heldOf(s) - base >= want * 0.97) break;
-        }
-        for (const o of [ord1, ord2]) if (o) { try { await bybitReq('POST', '/v5/order/cancel', { category: 'spot', symbol: inst.symbol, orderId: o.orderId }, true); } catch (e) { } }
-        try { wallet = await getWallet(); } catch (e) { }
-        qty = Math.min(want, Math.max(0, heldOf(s) - base));
-        if (qty < inst.minOrderQty || qty * livePx < 1) { console.log(`[NOT FILLED] ${s}: buy order was not filled, cancelled`); continue; }
-        cost = qty * livePx;
-        try {
-          await ensureStop(inst, qty, stop);
-          split = split && (await botStops(inst, stop)).length > 1; // هدف لكل نصف على المنصة
-        }
-        catch (e) {
-          console.warn(`[NO STOP] ${s}: could not place a stop (${e.message}), selling back`);
-          try { await placeSpotSell(inst, qty, 'تعذر وضع الوقف', stop); wallet = await getWallet(); st.cool[s] = now; saveState(st); continue; }
-          catch (e2) { console.warn(`[SELL WARN] ${s}: ${e2.message}, will retry next hour`); }
-        }
-      } else wallet.usdtFree -= cost;
+      const r = await buyFast(s, inst, livePx, spend, stop, tp1, tp);
+      if (!r) continue;
+      const { cost, qty, base, split, ord1, ord2 } = r;
       st.pos[s] = {
         e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: q.dip ? 4 : q.reb ? 5 : ex ? 3 : sig, holdH: plan.holdH - (late ? Math.floor(age) : 0),
         stop, sl0: Number(roundStep(stop, inst.tickSize)), beStop: p0 + q.atr4 * WEAK.beATR, tp1: split ? tp1 : 0, tp: split || !tp1 ? tp : tp1, by,
+        ...(q.reb ? { add: p0 - q.atr4 * REB_ADD } : {}),
         orderId: ord1?.orderId || null, orderId2: ord2?.orderId || null
       };
       saveState(st);
