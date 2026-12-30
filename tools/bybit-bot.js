@@ -458,6 +458,9 @@ async function placeSpotSell(inst, baseQty, why, slPx = 0) {
 // قفزة علاوة Coinbase: الجزء الأساسي يدخل أول 10 أيام منها ولو كان السعر تحت المتوسط (الحساب في tools/core.js)
 // بلا بيانات علاوة أو بيانات أقدم من 3 أيام: لا دخول جديد، والمركز المفتوح بسببها يبقى حتى تنتهي أيامه العشرة
 const premBoost = (coreFile, t, held) => { const p = coreFile && coreFile.prem, age = p ? t - (p.day + 864e5) : 0; return p && age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.boost : !!held && t - held.t0 < 10 * 864e5; };
+// تبريد (v11): بعد انتهاء قوة السوق (BTC +10% خلال 30 يوماً أو علاوة Coinbase Z ≥ 0.75) يبقى الجزء الأساسي كاش من اليوم 2 إلى 14، ما عدا أول 10 أيام من قفزة العلاوة. الحساب في tools/core.js
+// بيانات أقدم من 3 أيام: نكمل بنفس المدة المحسوبة سابقاً
+const coreCool = (coreFile, t) => { const p = coreFile && coreFile.prem; if (!p || !p.strong) return false; const age = t - (p.day + 864e5); return age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.cool : t >= p.coolFrom && t < p.coolUntil; };
 
 // جلب حالة الجزء الأساسي BTC/ETH (متوسط 50 يوماً) وعلاوة Coinbase والعقود من الموقع أو حسابها مباشرة
 async function fetchCore() {
@@ -508,7 +511,7 @@ async function fetchIntel() {
 }
 
 (async () => {
-  console.log(`=== Bybit Quant Spot Bot v10 (signal strength + dip + rebound in 2 buys + calm-market filter) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
+  console.log(`=== Bybit Quant Spot Bot v11 (signal strength + dip + rebound in 2 buys + calm-market filter + core cooldown) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
   const st = loadState();
   if (!st.cool) st.cool = {};
   if (!st.coolLoss) st.coolLoss = {};
@@ -719,7 +722,7 @@ async function fetchIntel() {
       if (st.pos[sym]) continue; // لا تتدخل إن كانت هناك صفقة سريعة قديمة مفتوحة
       const cs = coreData[sym], inst = instMap[sym], livePx = pxOf(sym), cp = st.corePos[sym];
       if (!cs || !inst || !(livePx > 0)) continue;
-      const targetUsd = coreTarget, hold = cs.on || premBoost(coreData, now, cp && !cp.ma ? cp : null), ma = cs.on ? cs.ma : 0; // دخول القفزة بلا وقف سعري: يخرج بعد 10 أيام
+      const targetUsd = coreTarget, cooling = cs.on && coreCool(coreData, now), hold = (cs.on && !cooling) || premBoost(coreData, now, cp && !cp.ma ? cp : null), ma = cs.on ? cs.ma : 0; // دخول القفزة بلا وقف سعري: يخرج بعد 10 أيام
       const buyCore = async need => {
         const spend = Math.min(wallet.usdtFree * 0.995, need, roomUsd());
         if (spend < Math.max(15, inst.minOrderAmt)) return 0;
@@ -733,10 +736,10 @@ async function fetchIntel() {
       if (!hold && cp) {
         if (cp.adopted) console.log(`[CORE] ${sym}: trend is off. These coins were yours before the bot, so it will not sell them.`);
         else {
-          if (!(await sellCore(ownQty(sym, cp), cp.ma ? 'الجزء الأساسي: إغلاق يومي تحت متوسط 50 يوماً' : 'الجزء الأساسي: انتهت قفزة علاوة Coinbase')) && ownQty(sym, cp) >= inst.minOrderQty) continue;
+          if (!(await sellCore(ownQty(sym, cp), cooling ? 'الجزء الأساسي: تبريد بعد انتهاء قوة السوق' : cp.ma ? 'الجزء الأساسي: إغلاق يومي تحت متوسط 50 يوماً' : 'الجزء الأساسي: انتهت قفزة علاوة Coinbase')) && ownQty(sym, cp) >= inst.minOrderQty) continue;
           const pnl = cp.qty * livePx - cp.cost + (cp.real || 0), pct = pnl / (cp.cost0 || cp.cost) * 100;
           st.realized = (st.realized || 0) + cp.qty * livePx - cp.cost;
-          st.trades.push({ s: sym, t0: cp.t0, t1: now, e: cp.e, x: livePx, pct: +pct.toFixed(2), why: cp.ma ? 'خروج أساسي (تحت متوسط 50ي)' : 'خروج أساسي (انتهت قفزة العلاوة)' });
+          st.trades.push({ s: sym, t0: cp.t0, t1: now, e: cp.e, x: livePx, pct: +pct.toFixed(2), why: cooling ? 'خروج أساسي (تبريد بعد انتهاء القوة)' : cp.ma ? 'خروج أساسي (تحت متوسط 50ي)' : 'خروج أساسي (انتهت قفزة العلاوة)' });
           if (LIVE && API_KEY) { try { wallet = await getWallet(); } catch (e) { } }
           else wallet.usdtFree += cp.qty * livePx;
         }
