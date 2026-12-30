@@ -1,0 +1,8 @@
+// REC_HIST من متوسط التوقيتات الأربعة (st0..3.json)
+const S=[0,1,2,3].map(o=>JSON.parse(require('fs').readFileSync('st'+o+'.json')));const mu=v=>v.reduce((a,b)=>a+b,0)/v.length,r1=(x,d=1)=>+x.toFixed(d),R=Math.round,gm=v=>(Math.exp(mu(v.map(x=>Math.log(1+x/100))))-1)*100;
+const sm=k=>({n:R(mu(S.map(s=>s[k].n))),win:r1(mu(S.map(s=>s[k].win))),avg:r1(mu(S.map(s=>s[k].avg)),2),pf:r1(mu(S.map(s=>s[k].pf)),2),cagr:R(gm(S.map(s=>s[k].cagr))),dd:R(mu(S.map(s=>s[k].dd)))});
+const cls=k=>[0,1,2,3,4,5,6,7,8].map(i=>{const n=S.reduce((a,s)=>a+s[k].by[i][0],0),w=S.reduce((a,s)=>a+s[k].by[i][1],0),t=S.reduce((a,s)=>a+s[k].by[i][2],0);return {n:R(n/4),win:r1(w/n*100),avg:r1(t/n,2)}});
+const a=sm('a22'),b=sm('b22'),a8=sm('a19'),b8=sm('b19'),cn=S.reduce((q,s)=>q+s.b22.core[0],0),cw=S.reduce((q,s)=>q+s.b22.core[1],0),cs=S.reduce((q,s)=>q+s.b22.core[2],0);
+const rows=Object.keys(S[0].b19.yr).map(y=>{const n=S.map(s=>s.b19.yr[y][0]),w=S.map(s=>s.b19.yr[y][1]);return [y==='2019'?'2019*':y,R(mu(n)),r1(w.reduce((p,q)=>p+q,0)/n.reduce((p,q)=>p+q,0)*100),r1(gm(S.map(s=>s.a19.yr[y][2]))),r1(gm(S.map(s=>s.b19.yr[y][2])))]});
+console.log(JSON.stringify({upd:new Date(S[0].last).toISOString().slice(0,10),...b,ddMax:R(Math.max(...S.map(s=>s.b22.dd))),cagr8y:b8.cagr,dd8y:R(Math.max(...S.map(s=>s.b19.dd))),st:cls('b22'),st8y:cls('b19'),old:{...a,ddMax:R(Math.max(...S.map(s=>s.a22.dd))),cagr8y:a8.cagr,dd8y:R(Math.max(...S.map(s=>s.a19.dd)))},core:{n:R(cn/4),win:R(cw/cn*100),avg:r1(cs/cn)},rows}));
+console.log('مدى v12 منذ 2022',S.map(s=>R(s.b22.cagr)).join(),'v11',S.map(s=>R(s.a22.cagr)).join(),'dd',S.map(s=>R(s.b22.dd)).join(),S.map(s=>R(s.a22.dd)).join());

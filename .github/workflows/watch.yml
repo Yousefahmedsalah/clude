@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with: {ref: main} # آخر بيانات كتبها الوكلاء في نفس التشغيل
       - uses: actions/setup-node@v4
         with: {node-version: 20}
       - uses: actions/cache@v4
@@ -35,12 +36,14 @@ jobs:
         env:
           PORTFOLIO_JSON: ${{ secrets.PORTFOLIO_JSON }}
           TEST: ${{ github.event.inputs.test }}
-          NTFY_TOPIC: mr-9dc1b104f679b7dd821988b4
-      # تنفيذ توصيات الموقع بمال حقيقي: يعمل فقط لو LIVE_ENABLED=1 ومفاتيح BINANCE_*. غير ذلك = إشعارات تجريبية فقط.
+          # اسم القناة سر: من يعرفه يقرأ التنبيهات. الأفضل Secret باسم NTFY_TOPIC، والقديم احتياط حتى يُضاف
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || 'mr-9dc1b104f679b7dd821988b4' }}
+      # تنفيذ توصيات الموقع بمال حقيقي: يعمل فقط لو LIVE_ENABLED=1 ومفاتيح BINANCE_*. غير ذلك = سجل فقط.
       - run: node tools/live.js
+        continue-on-error: true
         env:
           LIVE_ENABLED: ${{ vars.LIVE_ENABLED }}
           LIVE_BUDGET: ${{ vars.LIVE_BUDGET }}
           BINANCE_KEY: ${{ secrets.BINANCE_KEY }}
           BINANCE_SECRET: ${{ secrets.BINANCE_SECRET }}
-          NTFY_TOPIC: mr-9dc1b104f679b7dd821988b4
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC || 'mr-9dc1b104f679b7dd821988b4' }}

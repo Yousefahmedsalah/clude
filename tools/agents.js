@@ -17,17 +17,20 @@ const START = 500, FEE = 0.001, SLIP = 0.0005, MAXPOS = 4, ALPHA_MIN = 0.008, VO
 const BTC30_MIN = 0.10, PREM_MIN = 0.75;
 // v5: PERP_MIN حد علاوة العقود الدائمة للإشارة العادية. EXTRA_*: بالسوق القوي بعد تراجع (أقل من نصف العملات فوق EMA50) نقبل درجة 6 إلى 8 بحجم صغير وبحد أقصى 3 صفقات (st = 3)
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3;
-// v6 شراء الهبطة (st = 4): متوسط العملات نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً أو القوة 2 (v8). حجم وخروج القوية، بلا شرط شمعة خضراء ولا درجة إشارة. DIP_REL: لا نشتري عملة انهارت وحدها
+// v6 شراء الهبطة (st = 4): متوسط العملات نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً أو القوة 2 (v8). حجم القوية، بلا شرط شمعة خضراء ولا درجة إشارة. DIP_REL: لا نشتري عملة انهارت وحدها
 const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15;
 // v8 (m.mid): القوة 1 من علاوة Coinbase وحدها وبدرجة متوسطة (Z بين 0.75 و1.25). كانت أضعف فئة، فإشاراتها st = 3 بحجم EXTRA_SIZE وضمن حد EXTRA_MAX للفريق
-// v7 ارتداد (st = 5): بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم وخروج العادية، بلا شرط شمعة خضراء ولا درجة إشارة (الشرح في index.html)
+// v7 ارتداد (st = 5): بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم العادية، بلا شرط شمعة خضراء ولا درجة إشارة (الشرح في index.html)
 const REB_MIN = -0.25;
-// v9 الشراء الثاني للارتداد: أمر Limit بنفس المبلغ عند (سعر الدخول - 1.5×ATR) بنفس الوقف والأهداف والمدة. يُلغى إذا وصل السعر الهدف 1 قبله
+// v9 الشراء الثاني للارتداد: أمر Limit بنفس المبلغ عند (سعر الدخول - 1.5×ATR) بنفس الوقف والهدف والمدة. يُلغى إذا وصل السعر الهدف قبله
 const REB_ADD = 1.5;
 // v10 (الشرح في index.html): ACC_* «تجميع» يفتح ارتداد أيضاً: متوسط العملات تحت قمة 30 يوماً بـ33% أو أكثر وعلاوة Coinbase Z ≥ 0.25. REB_B24: لا ارتداد بعد صعود BTC أكثر من 1% خلال 24 ساعة.
 // CALM_VT (m.calm): تذبذب السوق 1.2× من معتاده أو أقل وBTC طالع خلال 7 أيام: القوية تصير st = 3 صغيرة (m.mid)، والعادية تُلغى. WEAK_Z: العادية تُلغى مع علاوة سالبة بوضوح
 const ACC_Z = 0.25, ACC_DH = -0.33, REB_B24 = 0.01, CALM_VT = 1.2, WEAK_Z = -0.7;
 const STOP_ATR = 2.8, WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
+// v12 (الشرح في index.html): خروج «هبطة» (st 4) بلا هدف سعر، بيع الكل بعد 96 ساعة. «ارتداد» (st 5، الشراءان) هدف واحد +2.8×ATR حتى 72 ساعة. وقف الاثنتين بعيد: 6×ATR من أول شراء وبحد أقصى 40%
+// CROWD_MAX «ازدحام الأفراد»: نسبة حسابات الشراء إلى البيع في عقود Binance فوق معتاد 30 يوم بأكثر من 20% (لوغاريتم .18): لا عادية ولا مساندة. الحساب في tools/core.js
+const FAR = { stopATR: 6, stopMax: 0.4 }, DIP_X = { holdH: 96 }, REB_X = { tpATR: 2.8, holdH: 72 }, CROWD_MAX = 0.18;
 
 function loadCoreFile() {
   try {
@@ -148,17 +151,30 @@ function prep(H) {
   return P;
 }
 
+// كل رقم يومي من core.json يُقرأ حسب الساعة نفسها، لا حسب آخر تشغيل. مهم لما نعوّض ساعات فاتت. dayRow: آخر يوم أغلق قبل now ولم يمر عليه أكثر من 3 أيام
+const DAY = 864e5;
+const dayRow = (hist, now) => { if (!Array.isArray(hist)) return null; for (let i = hist.length - 1; i >= 0; i--) { const age = now - (hist[i][0] + DAY); if (age >= 0) return age <= 3 * DAY ? hist[i] : null; } return null; };
+const premRow = (coreFile, now) => dayRow(coreFile && coreFile.prem && coreFile.prem.hist, now); // [اليوم، Z، قفزة، تبريد]
+// يوم D يُستخدم من 08:00 UTC لليوم التالي وحتى 56 ساعة بعد نهايته، وإلا null (القاعدة متوقفة)
+const crowdAt = (coreFile, now) => { const L = coreFile && coreFile.crowd && coreFile.crowd.days; if (!Array.isArray(L)) return null; for (let i = L.length - 1; i >= 0; i--) { const age = now - (L[i][0] + DAY); if (age >= 8 * 36e5) return age <= 56 * 36e5 && isFinite(L[i][1]) ? +L[i][1] : null; } return null; };
+const perpRow = (coreFile, b4) => {
+  const p = coreFile && coreFile.perp; if (!p) return null;
+  if (Array.isArray(p.hist)) for (let i = p.hist.length - 1; i >= 0; i--) if (p.hist[i][0] <= b4) return b4 - p.hist[i][0] <= DAY && isFinite(p.hist[i][1]) ? +p.hist[i][1] : null;
+  return isFinite(p.med) && Math.abs(b4 - p.t) <= DAY ? +p.med : null;
+};
+
 // قفزة علاوة Coinbase: الجزء الأساسي يدخل أول 10 أيام منها ولو كان السعر تحت المتوسط (الحساب في tools/core.js)
 // بلا بيانات علاوة أو بيانات أقدم من 3 أيام: لا دخول جديد، والمركز المفتوح بسببها يبقى حتى تنتهي أيامه العشرة
-const premBoost = (coreFile, t, held) => { const p = coreFile && coreFile.prem, age = p ? t - (p.day + 864e5) : 0; return p && age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.boost : !!held && t - held.t0 < 10 * 864e5; };
+const premBoost = (coreFile, t, held) => { const w = premRow(coreFile, t); if (w) return !!w[2]; const p = coreFile && coreFile.prem, age = p ? t - (p.day + 864e5) : 0; return p && age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.boost : !!held && t - held.t0 < 10 * 864e5; };
 // تبريد (v11): بعد انتهاء قوة السوق (BTC +10% خلال 30 يوماً أو علاوة Coinbase Z ≥ 0.75) يبقى الجزء الأساسي كاش من اليوم 2 إلى 14، ما عدا أول 10 أيام من قفزة العلاوة. الحساب في tools/core.js
 // بيانات أقدم من 3 أيام: نكمل بنفس المدة المحسوبة سابقاً
-const coreCool = (coreFile, t) => { const p = coreFile && coreFile.prem; if (!p || !p.strong) return false; const age = t - (p.day + 864e5); return age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.cool : t >= p.coolFrom && t < p.coolUntil; };
+const coreCool = (coreFile, t) => { const p = coreFile && coreFile.prem; const w = premRow(coreFile, t); if (w) return !!w[3]; if (!p || !p.strong) return false; const age = t - (p.day + 864e5); return age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.cool : t >= p.coolFrom && t < p.coolUntil; };
 function coreStatus(P, coreFile, s, t) {
   const dayClose = Math.floor((t + 36e5) / 864e5) * 864e5;
   const cm = P[s] && P[s].coreMap;
   if (cm && cm.has(dayClose)) return cm.get(dayClose);
-  const cf = coreFile && coreFile[s];
+  const cf = coreFile && coreFile[s], w = cf && dayRow(cf.h, t + 36e5);
+  if (w) return { on: !!w[1], c: w[2], ma: w[3] };
   if (cf && typeof cf.on === 'boolean' && Math.abs((t + 36e5) - (cf.day + 864e5)) <= 3 * 864e5) {
     return { on: cf.on, ma: cf.ma, c: cf.c };
   }
@@ -187,23 +203,25 @@ function snapshot4h(P, b4, coreFile) {
     vrSum += (v4 / 21) / (4 * (v1 / 24) || 1e-9);
   }
   if (n < 8) return null;
+  const now = b4 + 144e5, w = premRow(coreFile, now);
   let pz = 0;
-  if (coreFile && coreFile.prem && isFinite(coreFile.prem.z)) {
+  if (w && isFinite(w[1])) pz = Math.max(-1.5, Math.min(1.5, +w[1]));
+  else if (coreFile && coreFile.prem && isFinite(coreFile.prem.z)) {
     const age = (b4 + 144e5) - (coreFile.prem.day + 864e5);
     if (age < 0 && age >= -864e5 && coreFile.prem.z1 != null) pz = Math.max(-1.5, Math.min(1.5, +coreFile.prem.z1)); // شمعة من اليوم السابق (بعد تشغيل متأخر)
     else if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreFile.prem.z));
   }
   const Ab = P.BTC && P.BTC.off[o], ib = Ab ? Ab.bMap.get(b4) : null;
   const bRet = k => ib != null && ib >= k ? Ab.c[ib] / Ab.c[ib - k] - 1 : null, b180 = bRet(180); // صعود BTC خلال 30 يوماً
-  const pf = coreFile && coreFile.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null; // علاوة العقود الدائمة (قراءة فقط)
+  const perp = perpRow(coreFile, b4), crowd = crowdAt(coreFile, now); // علاوة العقود الدائمة وازدحام الأفراد (قراءة فقط)
   const m = {
     n, r6: r6 / n, r12: r12 / n, r18: r18 / n, r42: r42 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
     b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180, b7d: bRet(42), b24: bRet(6), dhm: dhSum / n,
-    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
+    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp, crowd, crowded: crowd != null && crowd > CROWD_MAX
   };
   m.calm = m.vt <= CALM_VT && m.b7d > 0; // سوق هادي بعد صعود
-  m.weakBlock = m.st === 0 && ((perp != null && perp < PERP_MIN) || pz < WEAK_Z || m.calm); // سوق عادي والمتداولون يخرجون، أو علاوة سالبة، أو هادي بعد صعود: لا نشتري
+  m.weakBlock = m.st === 0 && ((perp != null && perp < PERP_MIN) || pz < WEAK_Z || m.calm || m.crowded); // سوق عادي والمتداولون يخرجون، أو علاوة سالبة، أو هادي بعد صعود، أو الأفراد مزدحمون: لا نشتري
   m.dip = (pz >= DIP_Z || m.st === 2) && m.r6 <= DIP_MIN;
   m.mid = (m.st === 1 && pz >= PREM_MIN && pz < DIP_Z) || (m.st > 0 && m.calm);
   m.reb = m.st === 0 && (m.r42 <= REB_MIN || (pz >= ACC_Z && m.dhm <= ACC_DH)) && m.b24 <= REB_B24;
@@ -233,7 +251,7 @@ function snapshot4h(P, b4, coreFile) {
     if (vrLeader) alpha += 0.009;
     alpha += 0.003 * pz;
     const rankScore = (tbr6 - 0.5) * 2 + (m.bullBreadth - 0.5) * 0.5 - 0.3 * rv - 0.2 * resid24 + 0.05 * pz;
-    const qual = !idioDump && !wild && !crashBlock && !m.weakBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
+    const qual = !idioDump && !wild && !crashBlock && !m.weakBlock && bullBar && tbrOk && A.rsi14[i] < 76 && !(m.crowded && (m.mid || alpha < ALPHA_MIN)), baseQual = qual && clvOk; // المساندة لا تدخل وقت الازدحام
     const dip = m.dip && resid24 > DIP_REL && !(qual && alpha >= ALPHA_MIN && !m.mid), reb = m.reb && resid24 > DIP_REL, mk = dip || reb; // mk: إشارة من حالة السوق كله
     // ترتيب الفريق عند تعدد الفرص: الأبعد عن قمة 30 يوماً مع شراء فوري أعلى خلال 48 ساعة
     const tbr12 = A.hasTB && isFinite(A.tbr12[i]) ? A.tbr12[i] : 0.5;
@@ -298,17 +316,22 @@ function newState() {
 // خطة الصفقة حسب قوة السوق. القوية (1 أو 2): هدف واحد +3.5×ATR حتى 96 ساعة. العادية (0): نصف عند +2×ATR ثم وقف +0.3×ATR والباقي عند +3.1×ATR حتى 72 ساعة
 const planOf = st => st > 0 && st !== 5 ? STRONG : WEAK;
 function openPos(e, amt, a, st, t) {
+  if (st === 4 || st === 5) {
+    const X = st === 4 ? DIP_X : REB_X;
+    return { q: amt * (1 - FEE) / e, e, cost: amt, cost0: amt, got: 0, hit1: false, t0: t, hi: e, atr: a, st, stop: e - Math.min(a * FAR.stopATR, e * FAR.stopMax), tp1: 0, tp: X.tpATR ? e + a * X.tpATR : 0, holdH: X.holdH, ...(st === 5 ? { add: e - a * REB_ADD } : {}) };
+  }
   const X = planOf(st);
   return {
     q: amt * (1 - FEE) / e, e, cost: amt, cost0: amt, got: 0, hit1: false, t0: t, hi: e, atr: a, st, stop: e - a * STOP_ATR,
     tp1: X.tp1ATR ? e + a * X.tp1ATR : 0, tp: e + a * (X.tp1ATR ? X.tp2ATR : X.tpATR), holdH: X.holdH,
-    ...(X.tp1ATR ? { be: e + a * X.beATR } : {}), ...(st === 5 ? { add: e - a * REB_ADD } : {})
+    ...(X.tp1ATR ? { be: e + a * X.beATR } : {})
   };
 }
 // الشراء الثاني المعلق: ينفذ إذا لمست شمعة الساعة مستواه. room أعلى مبلغ مسموح الآن. لو لمست الشمعة الوقف أيضاً تُحسب الخسارة على المبلغين
 function stepAdd(acct, p, K, room) {
   if (!p.add) return;
-  if (K[3] > p.stop && K[2] >= p.tp1) { p.add = 0; return; }
+  const t1 = p.tp1 || p.tp;
+  if (t1 && K[3] > p.stop && K[2] >= t1) { p.add = 0; return; }
   if (K[3] > p.add) return;
   const e = Math.min(p.add, K[1]) * (1 + SLIP), amt = Math.min(acct.cash, room, p.cost0);
   p.add = 0;
@@ -319,7 +342,7 @@ function stepAdd(acct, p, K, room) {
 }
 // الخروج كل ساعة. كل مركز يحمل أهدافه ومدته معه، فلا تتغير صفقة مفتوحة إذا تغيرت القواعد
 function stepExit(acct, s, p, K, t) {
-  const c0 = p.cost0 || p.cost, holdH = p.holdH || p.maxHold || 72, timeWhy = 'وقف زمني ' + holdH + 'س';
+  const c0 = p.cost0 || p.cost, holdH = p.holdH || p.maxHold || 72, timeWhy = p.tp ? 'وقف زمني ' + holdH + 'س' : 'بيع بالوقت بعد ' + holdH + 'س (الخطة)';
   const finish = (xPx, why) => {
     const leg = p.q * xPx * (1 - SLIP) * (1 - FEE);
     acct.cash += leg;
@@ -527,7 +550,9 @@ function step(st, P, t, coreFile, intelFile) {
   }
   if (snap) { // آخر فحص، لصفحة الوكلاء: ما تأكد، وما ظهر هذه الساعة وينتظر ساعة ثانية
     const seen = snap.order.filter(s => s !== 'BTC' && s !== 'ETH' && teamOk(snap.Q[s], snap.m)), good = seen.filter(s => sure(snap.Q[s], teamOk));
-    st.scan = { t: t + 36e5, st: snap.m.st, ok: good, wait: seen.filter(s => !good.includes(s)) };
+    st.scan = { t: t + 36e5, st: snap.m.st, ok: good, wait: seen.filter(s => !good.includes(s)), ...(snap.m.crowded ? { crowd: +snap.m.crowd.toFixed(3) } : {}) };
+    (st.scans ||= []).push([t + 36e5, good.length, st.scan.wait.length]); // آخر يومين: كم إشارة تأكدت وكم ظهرت لأول مرة، كل ساعة
+    if (st.scans.length > 48) st.scans = st.scans.slice(-48);
   }
   st.t = t;
   return true;
@@ -617,7 +642,11 @@ else (async () => {
     // لا نتجاوز ساعة لم تصل شمعتها لكل العملات بعد (تشغيل بعد الإغلاق بثوانٍ)، ولا نتقدم لو نقصت بيانات عملة عندنا فيها مركز: التشغيل التالي يعوّض
     const lasts = Object.values(P).map(A => A.K[A.K.length - 1][0]), newest = Math.max(...lasts), upTo = Math.min(...lasts.filter(x => newest - x <= 3 * 36e5));
     const lost = replay || init ? [] : [...new Set([st.team, ...Object.values(st.agents)].flatMap(a => a ? Object.keys(a.pos) : []))].filter(s => !P[s]);
-    if (lost.length) { console.error('no data for open positions: ' + lost.join(',') + ', will catch up next run'); return; }
+    if (lost.length) {
+      console.error('no data for open positions: ' + lost.join(','));
+      if (Date.now() - st.t < 24 * 36e5) { console.error('will catch up next run'); return; }
+      console.error('missing for 24h, going on without them'); // عملة توقفت بياناتها يوماً كاملاً (حذف أو تغيير اسم) لا توقف الباقي. مركزها يبقى بسعر الدخول
+    }
     const times = ref.K.map(x => x[0]).filter(t => t > st.t && t <= upTo);
     const from = (replay || init || st.t === 0) ? Math.max(500, times.length - lookback) : 0;
     for (let j = from; j < times.length; j++) if (step(st, P, times[j], coreFile, intelFile)) n++;
@@ -630,6 +659,7 @@ else (async () => {
   if (!st.v4) st.v4 = st.t; // بداية العمل بقواعد القوة
   if (!st.v5) st.v5 = st.t; // بداية العمل بقواعد v5
   if (!st.hourly) st.hourly = st.t; // بداية فحص الدخول كل ساعة
+  if (!st.v12) st.v12 = st.t; // بداية العمل بقواعد v12
   st.summary = summary(st);
   st.agentInfo = Object.fromEntries(Object.entries(AGENTS).map(([k, v]) => [k, { name: v.name, desc: v.desc }]));
   console.log(`processed ${n} candles`);

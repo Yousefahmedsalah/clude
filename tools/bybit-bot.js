@@ -4,7 +4,8 @@
 //   2) علاوة Coinbase المؤسسية (BTC-USD مقابل BTCUSDT)
 //   3) صفقات سريعة حجمها وهدفها ومدتها حسب قوة السوق (BTC طالع 10%+ خلال 30 يوماً، وعلاوة Coinbase Z ≥ 0.75):
 //      قوية (شرط أو شرطان): ربع الميزانية، هدف واحد +3.5×ATR، حتى 96س. عادية: 8.25%، نصف عند +2×ATR ثم وقف +0.3×ATR والباقي عند +3.1×ATR، حتى 72س
-//      العادية تُلغى إذا هبطت علاوة العقود الدائمة عن معتادها. وبالسوق القوي بعد تراجع تدخل أيضاً إشارات أصغر (درجة 6 إلى 8) بحجم 8.25% وبحد أقصى 3
+//      هبطة: ربع الميزانية بلا هدف، تُباع بعد 96س. ارتداد: 8.25% على شراءين، هدف واحد +2.8×ATR حتى 72س. وقف الاثنتين بعيد (6×ATR، وبحد أقصى 40%)
+//      العادية تُلغى إذا هبطت علاوة العقود الدائمة عن معتادها، ولا عادية ولا مساندة وقت ازدحام الأفراد. وبالسوق القوي بعد تراجع تدخل أيضاً إشارات أصغر (درجة 6 إلى 8) بحجم 8.25% وبحد أقصى 3
 //   4) حماية: لا شراء بدون وقف على المنصة، ولا يبيع إلا الكمية التي اشتراها هو، ولا يتجاوز الميزانية، ولا يطبع مبالغك (سجلات Actions عامة)
 // المتغيرات البيئية:
 //   BYBIT_API_KEY, BYBIT_API_SECRET  (مفاتيح Bybit بصلاحية Spot Trade فقط بدون سحب)
@@ -30,19 +31,32 @@ const CORE_SHARE = Math.min(0.8, Math.max(0, Number(process.env.CORE_SHARE ?? 0.
 const MAX_POS = Math.min(10, Math.max(1, Number(process.env.MAX_POS || 5) || 5));
 const MAX_DD_PCT = Math.min(50, Math.max(3, Number(process.env.MAX_DD_PCT || 15) || 15));
 const COOLDOWN_H = 8, LOSS_COOL_H = 24, ALPHA_MIN = 0.008, VOL_RANK_MAX = 0.67, CLV_MIN = 0.55, TBR6_MIN = 0.495;
-// قوة الإشارة (v10). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
+// قوة الإشارة (v12). نفس الأرقام في index.html وtools/agents.js وtools/backtest/plan.js، فغيّرها في الأربعة معاً.
 const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3; // st = 3 للصفقة الصغيرة الإضافية
-const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء الهبطة: السوق نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً أو القوة 2. حجم وخروج القوية (الشرح في index.html)
+const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء الهبطة: السوق نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً أو القوة 2. حجم القوية (الشرح في index.html)
 // m.mid: القوة 1 من علاوة Coinbase وحدها وبدرجة متوسطة (Z بين 0.75 و1.25): إشاراتها st = 3 صغيرة
 // GitHub لا يشغّل البوت كل ساعة فعلياً، فقد تفوته شمعة. الإشارة القوية من شمعة فاتته تبقى صالحة 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2% (نفس قاعدة الموقع)
-const LATE_H = 12, DRIFT_MAX = 0.022;
-const REB_MIN = -0.25; // st = 5 ارتداد: بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم وخروج العادية (الشرح في index.html)
-const REB_ADD = 1.5; // الارتداد على شراءين متساويين: الثاني إذا نزل السعر 1.5×ATR تحت سعر الإشارة قبل الهدف 1، بنفس الوقف والهدفين. البوت يفحصه كل ساعة
+const LATE_H = 12, DRIFT_MAX = 0.022, DIP_DRIFT = 0.06; // الهبطة تتحمل دخولاً أعلى بـ6%
+const REB_MIN = -0.25; // st = 5 ارتداد: بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم العادية (الشرح في index.html)
+const REB_ADD = 1.5; // الارتداد على شراءين متساويين: الثاني إذا نزل السعر 1.5×ATR تحت سعر الإشارة قبل الهدف، بنفس الوقف والهدف. البوت يفحصه كل ساعة
 // v10 (الشرح في index.html): ACC_* «تجميع» يفتح ارتداد أيضاً (متوسط العملات تحت قمة 30 يوماً بـ33% أو أكثر، وعلاوة Coinbase Z ≥ 0.25). REB_B24: لا ارتداد بعد صعود BTC أكثر من 1% خلال 24 ساعة.
 // CALM_VT (m.calm): سوق هادي وBTC طالع خلال 7 أيام: القوية تصير صغيرة (st = 3) والعادية تُلغى. WEAK_Z: العادية تُلغى مع علاوة سالبة بوضوح
 const ACC_Z = 0.25, ACC_DH = -0.33, REB_B24 = 0.01, CALM_VT = 1.2, WEAK_Z = -0.7;
 const WEAK = { tp1ATR: 2.0, tp2ATR: 3.1, beATR: 0.3, holdH: 72, size: 0.33 }, STRONG = { tpATR: 3.5, holdH: 96, size: 1 };
+// v12: خروج «هبطة» و«ارتداد» (الشرح في index.html). CROWD_MAX: ازدحام الأفراد في العقود (20% فوق معتاد 30 يوم، لوغاريتم)، قراءة فقط من core.json
+const FAR = { stopATR: 6, stopMax: 0.4 }, DIP_X = { holdH: 96 }, REB_X = { tpATR: 2.8, holdH: 72 }, CROWD_MAX = 0.18;
+// أسعار الخروج من سعر الإشارة p0. tp1: هدف النصف (للعادية فقط)، tp: الهدف، 0 = بلا هدف (بيع بالوقت)
+function exitOf(q, plan, p0) {
+  if (q.dip || q.reb) return { stop: p0 - Math.min(q.atr4 * FAR.stopATR, p0 * FAR.stopMax), tp1: 0, tp: q.dip ? 0 : p0 + q.atr4 * REB_X.tpATR, holdH: q.dip ? DIP_X.holdH : REB_X.holdH };
+  return { stop: p0 - q.atr4 * STOP_ATR, tp1: plan.tp1ATR ? p0 + q.atr4 * plan.tp1ATR : 0, tp: p0 + q.atr4 * (plan.tp1ATR ? plan.tp2ATR : plan.tpATR), holdH: plan.holdH };
+}
+// آخر يوم متاح لازدحام الأفراد: من 8 ساعات إلى 56 ساعة بعد نهايته، وإلا null (القاعدة متوقفة)
+function crowdAt(coreData, t) {
+  const L = coreData && coreData.crowd && coreData.crowd.days; if (!Array.isArray(L)) return null;
+  for (let i = L.length - 1; i >= 0; i--) { const age = t - (L[i][0] + 864e5); if (age >= 8 * 36e5) return age <= 56 * 36e5 && isFinite(L[i][1]) ? +L[i][1] : null; }
+  return null;
+}
 const STRONG_SLOT = Math.min(0.25, 0.5 * (1 - CORE_SHARE)); // حصة الصفقة القوية من الميزانية
 const minUsd = inst => Math.max(6, inst.minOrderAmt * 1.1);
 
@@ -285,15 +299,15 @@ function snapshot4h(P, b4, coreData) {
   }
   const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
   const bRet = k => ib != null && ib >= k ? Ab.c[ib] / Ab.c[ib - k] - 1 : null, b180 = bRet(180); // صعود BTC خلال 30 يوماً
-  const pf = coreData && coreData.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null; // علاوة العقود الدائمة (قراءة فقط)
+  const pf = coreData && coreData.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null, crowd = crowdAt(coreData, b4 + 144e5); // علاوة العقود الدائمة وازدحام الأفراد (قراءة فقط)
   const m = {
     n, r6: r6 / n, r12: r12 / n, r18: r18 / n, r42: r42 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
     b50: abv50 / n, bullBreadth: bullCnt / n, tbrMkt: tbrSum / n, vr: vrSum / n, pz, b180, b7d: bRet(42), b24: bRet(6), dhm: dhSum / n,
-    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp
+    st: (b180 != null && b180 >= BTC30_MIN ? 1 : 0) + (pz >= PREM_MIN ? 1 : 0), perp, crowd, crowded: crowd != null && crowd > CROWD_MAX
   };
   m.calm = m.vt <= CALM_VT && m.b7d > 0; // سوق هادي بعد صعود
-  m.weakBlock = m.st === 0 && ((perp != null && perp < PERP_MIN) || pz < WEAK_Z || m.calm); // سوق عادي والمتداولون يخرجون، أو علاوة سالبة، أو هادي بعد صعود: لا نشتري
+  m.weakBlock = m.st === 0 && ((perp != null && perp < PERP_MIN) || pz < WEAK_Z || m.calm || m.crowded); // سوق عادي والمتداولون يخرجون، أو علاوة سالبة، أو هادي بعد صعود، أو الأفراد مزدحمون: لا نشتري
   m.dip = (pz >= DIP_Z || m.st === 2) && m.r6 <= DIP_MIN;
   m.mid = (m.st === 1 && pz >= PREM_MIN && pz < DIP_Z) || (m.st > 0 && m.calm);
   m.reb = m.st === 0 && (m.r42 <= REB_MIN || (pz >= ACC_Z && m.dhm <= ACC_DH)) && m.b24 <= REB_B24;
@@ -323,7 +337,7 @@ function snapshot4h(P, b4, coreData) {
     if (vrLeader) alpha += 0.009;
     alpha += 0.003 * pz;
     const rankScore = (tbr6 - 0.5) * 2 + (m.bullBreadth - 0.5) * 0.5 - 0.3 * rv - 0.2 * resid24 + 0.05 * pz;
-    const qual = !idioDump && !wild && !crashBlock && !m.weakBlock && bullBar && tbrOk && A.rsi14[i] < 76, baseQual = qual && clvOk;
+    const qual = !idioDump && !wild && !crashBlock && !m.weakBlock && bullBar && tbrOk && A.rsi14[i] < 76 && !(m.crowded && (m.mid || alpha < ALPHA_MIN)), baseQual = qual && clvOk; // المساندة لا تدخل وقت الازدحام
     // ترتيب الفرص: الأبعد عن قمة 30 يوماً مع شراء فوري أعلى خلال 48 ساعة
     const tbr12 = A.hasTB && isFinite(A.tbr12[i]) ? A.tbr12[i] : 0.5;
     const pri = -(c4 / hi30[s] - 1) + 4 * (tbr12 - 0.5);
@@ -371,19 +385,19 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // شراء بأمر Limit أعلى من السعر بـ0.3% فيتنفذ فوراً. السبب: وثائق Bybit v5 تقول إن الهدف والوقف المرفقين يعملان في السوق الفوري مع أوامر Limit فقط
 async function placeSpotBuy(inst, quoteAmt, livePx, stopPx, tpPx) {
   const price = roundStep(livePx * 1.003, inst.tickSize), qtyStr = floorStep(quoteAmt / Number(price), inst.basePrecision);
-  const tpStr = roundStep(tpPx, inst.tickSize), slStr = roundStep(stopPx, inst.tickSize);
+  const tpStr = tpPx > 0 ? roundStep(tpPx, inst.tickSize) : '', slStr = roundStep(stopPx, inst.tickSize); // tpPx = 0: بلا هدف، وقف فقط
   if (Number(qtyStr) < inst.minOrderQty || Number(qtyStr) * livePx < inst.minOrderAmt) {
     console.log(`[SKIP] ${inst.symbol}: order below exchange minimum`);
     return null;
   }
   if (!LIVE) {
-    console.log(`[DRY_RUN BUY] ${inst.symbol} | TP=${tpStr} (Limit) | SL=${slStr} (Market)`);
+    console.log(`[DRY_RUN BUY] ${inst.symbol} | TP=${tpStr || 'none, timed exit'}${tpStr ? ' (Limit)' : ''} | SL=${slStr} (Market)`);
     return { orderId: 'dry-' + Date.now(), dry: true };
   }
   try {
     return await bybitReq('POST', '/v5/order/create', {
       category: 'spot', symbol: inst.symbol, side: 'Buy', orderType: 'Limit', qty: qtyStr, price, timeInForce: 'GTC',
-      takeProfit: tpStr, tpOrderType: 'Limit', tpLimitPrice: tpStr, stopLoss: slStr, slOrderType: 'Market'
+      ...(tpStr ? { takeProfit: tpStr, tpOrderType: 'Limit', tpLimitPrice: tpStr } : {}), stopLoss: slStr, slOrderType: 'Market'
     }, true);
   } catch (e) {
     console.warn(`[SKIP] ${inst.symbol}: exchange rejected the order (${e.message}), not buying without a stop`);
@@ -638,7 +652,7 @@ async function fetchIntel() {
   for (const sym of Object.keys(st.pos)) {
     const p = st.pos[sym], inst = instMap[sym], livePx = pxOf(sym);
     if (!inst || !(livePx > 0)) continue;
-    const holdH = p.holdH || 72, timeWhy = `وقف زمني ${holdH}س`;
+    const holdH = p.holdH || 72, timeWhy = p.tp > 0 ? `وقف زمني ${holdH}س` : `بيع بالوقت بعد ${holdH}س (الخطة)`;
     const beFloor = p.beStop || (p.e + WEAK.beATR * (p.atr || 0));
     const pctAt = x => p.hit1 ? 0.5 * (p.tp1 / p.e - 1) * 100 + 0.5 * (x / p.e - 1) * 100 : (x / p.e - 1) * 100;
 
@@ -646,7 +660,7 @@ async function fetchIntel() {
       const own = Math.max(0, heldOf(sym) - (p.base || 0));
       if (own < inst.minOrderQty || own * livePx < 1) {
         // أُغلقت على المنصة بأمر الهدف أو الوقف: نسجل الأقرب للسعر الحالي منهما
-        const x = Math.abs(livePx - p.tp) < Math.abs(livePx - p.stop) ? p.tp : p.stop;
+        const x = p.tp > 0 && Math.abs(livePx - p.tp) < Math.abs(livePx - p.stop) ? p.tp : p.stop;
         const pct = x === p.tp && p.split && !p.hit1 ? 50 * (p.tp1 / p.e + p.tp / p.e - 2) : pctAt(x);
         console.log(`[RECONCILED CLOSED] ${sym} (closed on exchange OCO TP/SL) ~${pct.toFixed(2)}%`);
         closeTrade(sym, p, pct, x, p.hit1 ? 'أُغلقت بعد جني الهدف 1 (TP/SL)' : 'أُغلقت على المنصة (TP/SL)');
@@ -677,7 +691,7 @@ async function fetchIntel() {
 
     let exitWhy = null;
     if (livePx <= p.stop) exitWhy = p.hit1 ? 'قفل ربح بعد الهدف 1' : 'وقف خسارة';
-    else if (livePx >= p.tp) exitWhy = p.hit1 ? 'الهدف 2 الكامل' : 'الهدف';
+    else if (p.tp > 0 && livePx >= p.tp) exitWhy = p.hit1 ? 'الهدف 2 الكامل' : 'الهدف';
     else if ((now - p.t0) / 36e5 >= holdH) exitWhy = p.hit1 ? `هدف 1 + ${timeWhy}` : timeWhy;
 
     if (!exitWhy && LIVE && API_KEY) {
@@ -696,7 +710,7 @@ async function fetchIntel() {
     }
   }
   if (LIVE && API_KEY && Object.values(st.pos).some(p => p.add)) { try { wallet = await getWallet(); } catch (e) { } }
-  // الشراء الثاني للارتداد: إذا نزل السعر لمستواه قبل الهدف 1 نشتري نفس المبلغ بنفس الوقف والهدفين وما بقي من المدة
+  // الشراء الثاني للارتداد: إذا نزل السعر لمستواه قبل الهدف نشتري نفس المبلغ بنفس الوقف والهدف وما بقي من المدة
   for (const sym of Object.keys(st.pos)) {
     const p = st.pos[sym], inst = instMap[sym], livePx = pxOf(sym);
     if (!p.add || !inst || !(livePx > 0)) continue;
@@ -801,8 +815,8 @@ async function fetchIntel() {
       if (b4 <= (st.last4h || 0) || age >= LATE_H) break;
       const sn = pastSnap[back] || (pastSnap[back] = snapshot4h(P, b4, coreData)), q = sn && sn.Q[s];
       if (!q || (!q.dip && !q.reb && (!q.qual || q.alpha < sn.m.minAlpha))) continue;
-      const lo = q.c4 - q.atr4 * STOP_ATR, hi = q.c4 + q.atr4 * (q.reb ? WEAK.tp1ATR : STRONG.tpATR), px = pxOf(s);
-      const alive = px > lo + 0.3 * q.atr4 && px < hi && px / q.c4 - 1 <= DRIFT_MAX && !P[s].K.some(k => k[0] >= b4 + 144e5 && (k[3] <= lo || k[2] >= hi));
+      const X = exitOf(q, STRONG, q.c4), lo = X.stop, hi = X.tp || Infinity, px = pxOf(s);
+      const alive = px > lo + 0.3 * q.atr4 && px < hi && px / q.c4 - 1 <= (q.dip ? DIP_DRIFT : DRIFT_MAX) && !P[s].K.some(k => k[0] >= b4 + 144e5 && (k[3] <= lo || k[2] >= hi));
       if ((sn.m.st > 0 || q.reb) && alive) candidates.push({ s, q, ex: !q.dip && !q.reb && (q.alpha < ALPHA_MIN || sn.m.mid), by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
       break;
     }
@@ -831,7 +845,8 @@ async function fetchIntel() {
       if (!inst) { console.log(`[SKIP] ${s} not listed on Bybit Spot USDT`); continue; }
       const livePx = pxOf(s);
       if (!(livePx > 0)) continue;
-      if (!late && (livePx / q.c4 - 1 > DRIFT_MAX || livePx / q.c4 - 1 < -0.025)) {
+      const drift = livePx / q.c4 - 1;
+      if (!late && (drift > (q.dip ? DIP_DRIFT : DRIFT_MAX) || (drift < -0.025 && !q.dip))) {
         console.log(`[SKIP DRIFT] ${s} livePx=${livePx} vs c4=${q.c4}`);
         continue;
       }
@@ -842,14 +857,15 @@ async function fetchIntel() {
         if (!late) freshFull = true;
         continue;
       }
-      const p0 = late ? q.c4 : livePx; // المتأخرة: الوقف والهدف من سعر الإشارة كما في الموقع
+      const p0 = late || drift < -0.025 ? q.c4 : livePx; // المتأخرة، والهبطة التي كملت نزول: الوقف والهدف من سعر الإشارة كما في الموقع
       if (late) console.log(`[LATE] ${s}: strong signal from ${age.toFixed(1)}h ago is still valid`);
-      const stop = p0 - q.atr4 * STOP_ATR, tp1 = plan.tp1ATR ? p0 + q.atr4 * plan.tp1ATR : 0, tp = p0 + q.atr4 * (plan.tp1ATR ? plan.tp2ATR : plan.tpATR);
+      const X = exitOf(q, plan, p0), { stop, tp1, tp } = X;
+      if (livePx <= stop + 0.3 * q.atr4) { console.log(`[SKIP] ${s}: price is already near the stop`); continue; }
       const r = await buyFast(s, inst, livePx, spend, stop, tp1, tp);
       if (!r) continue;
       const { cost, qty, base, split, ord1, ord2 } = r;
       st.pos[s] = {
-        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: q.dip ? 4 : q.reb ? 5 : ex ? 3 : sig, holdH: plan.holdH - (late ? Math.floor(age) : 0),
+        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: q.dip ? 4 : q.reb ? 5 : ex ? 3 : sig, holdH: X.holdH - (late ? Math.floor(age) : 0),
         stop, sl0: Number(roundStep(stop, inst.tickSize)), beStop: p0 + q.atr4 * WEAK.beATR, tp1: split ? tp1 : 0, tp: split || !tp1 ? tp : tp1, by,
         ...(q.reb ? { add: p0 - q.atr4 * REB_ADD } : {}),
         orderId: ord1?.orderId || null, orderId2: ord2?.orderId || null

@@ -1,6 +1,7 @@
 // تنفيذ توصيات الشراء في الموقع بمال حقيقي على Binance (سبوت فقط، بدون رافعة).
 // الإشارة: state/recs.json (يكتبه tools/watch.js من محرك التوصيات نفسه). الخروج: أمر OCO حقيقي (هدف 1 + وقف خسارة) + وقف زمني حسب قوة الإشارة (72 ساعة للعادية و96 للقوية).
-// الافتراضي: وضع تجريبي (إشعارات فقط، بدون أي أمر). التفعيل: LIVE_ENABLED=1 + أسرار BINANCE_KEY / BINANCE_SECRET (صلاحية تداول فقط، بدون سحب).
+// إشارة «هبطة» بلا هدف سعري (تُباع بعد 96 ساعة)، وأمر OCO يحتاج هدفاً، لذلك لا تُنفَّذ هنا تلقائياً.
+// الافتراضي: وضع تجريبي (سجل فقط، بدون أي أمر). التفعيل: LIVE_ENABLED=1 + أسرار BINANCE_KEY / BINANCE_SECRET (صلاحية تداول فقط، بدون سحب).
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
 const LIVE = process.env.LIVE_ENABLED === '1';
@@ -68,10 +69,11 @@ const free = async s => { const b = (await api('GET', '/api/v3/account')).balanc
     if (Object.values(L.pos).reduce((a, x) => a + x.cost, 0) + ORDER > BUDGET) continue;
     if (L.cool[s] && now - L.cool[s] < COOL_H * 36e5) continue;
     if (b.conv < MINCONV) continue;
+    if (!(b.t1 > 0)) { log('timed exit without a target: not automated', s); continue; }
     try {
       const cur = await lastPx(s); if (cur > b.c * 1.01 || cur <= b.stop) { log('price moved', s); continue; }
       const stopPct = ((1 - b.stop / cur) * 100).toFixed(1), tpPct = ((b.t1 / cur - 1) * 100).toFixed(1);
-      if (!LIVE) { L.pos[s] = { dry: true, cost: ORDER, t: now }; msgs.push(`🟢 توصية شراء ${s} (قوة ${b.conv}): ${ORDER}$ عند ${cur}\n🎯 هدف ${b.t1.toPrecision(5)} (+${tpPct}%)  🛑 وقف ${b.stop.toPrecision(5)} (−${stopPct}%)\n(تجريبي: لم يُنفَّذ شيء)`); continue; }
+      if (!LIVE) { L.pos[s] = { dry: true, cost: ORDER, t: now }; log(`dry: would buy ${s} for ${ORDER}$ at ${cur}, target ${b.t1.toPrecision(5)} (+${tpPct}%), stop ${b.stop.toPrecision(5)} (-${stopPct}%)`); continue; } // التفاصيل تصل أصلاً من watch.js
       const f = await filters(s); if (ORDER < f.minNot * 1.2) { log('order too small', s); continue; }
       if (await free('USDT') < ORDER) { log('insufficient USDT'); continue; }
       const o = await api('POST', '/api/v3/order', { symbol: s + 'USDT', side: 'BUY', type: 'MARKET', quoteOrderQty: ORDER.toFixed(2) });
