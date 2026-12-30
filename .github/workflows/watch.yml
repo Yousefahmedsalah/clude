@@ -1,11 +1,22 @@
 name: watch
 on:
-  schedule: [{cron: '7,22,37,52 * * * *'}]
+  # GitHub يؤخر الجدول المتكرر كثيراً: «كل 15 دقيقة» اشتغل فعلياً 3 مرات باليوم، وتنبيه الإشارة وصل بالمتوسط بعد 4.7 ساعة من إغلاق شمعتها.
+  # لذلك موعد يومي منفصل بعد كل إغلاق لشمعة 4 ساعات، وworkflow «agents» يشغّل التنبيهات أيضاً بعد كل تشغيل.
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+    - cron: '3 0 * * *'
+    - cron: '3 4 * * *'
+    - cron: '3 8 * * *'
+    - cron: '3 12 * * *'
+    - cron: '3 16 * * *'
+    - cron: '3 20 * * *'
+  workflow_call:
   workflow_dispatch:
     inputs:
       test: {description: 'send a test notification', default: '0'}
 permissions:
   contents: read
+concurrency: {group: watch, cancel-in-progress: false}
 jobs:
   watch:
     runs-on: ubuntu-latest
