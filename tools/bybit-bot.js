@@ -1,4 +1,4 @@
-// بوت التداول التلقائي الفوري v5 (Bybit v5 Spot فقط — بدون رافعة وبدون صلاحية سحب)
+// بوت التداول التلقائي الفوري v12 (Bybit v5 Spot فقط — بدون رافعة وبدون صلاحية سحب، فحص كل ساعة بتأكيد ساعتين مطابق للموقع والوكلاء)
 // يجمع:
 //   1) الجزء الأساسي (50% افتراضياً): BTC وETH فوق متوسط 50 يوماً اليومي (بهامش 1%)، أو أول 10 أيام من قفزة علاوة Coinbase، وإلا فكاش USDT
 //   2) علاوة Coinbase المؤسسية (BTC-USD مقابل BTCUSDT)
@@ -36,8 +36,8 @@ const BTC30_MIN = 0.10, PREM_MIN = 0.75, STOP_ATR = 2.8;
 const PERP_MIN = -1.5, EXTRA_MIN = 0.006, EXTRA_B50 = 0.5, EXTRA_SIZE = 0.33, EXTRA_MAX = 3; // st = 3 للصفقة الصغيرة الإضافية
 const DIP_Z = 1.25, DIP_MIN = -0.07, DIP_REL = -0.15; // st = 4 شراء الهبطة: السوق نزل 7% أو أكثر خلال 24 ساعة، وعلاوة Coinbase قوية جداً أو القوة 2. حجم القوية (الشرح في index.html)
 // m.mid: القوة 1 من علاوة Coinbase وحدها وبدرجة متوسطة (Z بين 0.75 و1.25): إشاراتها st = 3 صغيرة
-// GitHub لا يشغّل البوت كل ساعة فعلياً، فقد تفوته شمعة. الإشارة القوية من شمعة فاتته تبقى صالحة 12 ساعة إذا لم يلمس السعر وقفها ولا هدفها ولم يرتفع أكثر من 2.2% (نفس قاعدة الموقع)
-const LATE_H = 12, DRIFT_MAX = 0.022, DIP_DRIFT = 0.06; // الهبطة تتحمل دخولاً أعلى بـ6%
+// فحص كل ساعة على آخر 4 ساعات مغلقة (مثل الموقع والوكلاء): الهبطة فوراً، وغيرها بتأكيد ساعتين. الإشارة القوية تبقى صالحة 12 ساعة (والعادية 4) إن فاتت البوت ساعة أو كان الجهاز مغلقاً
+const LATE_H = 12, FRESH_H = 4, DRIFT_MAX = 0.022, DIP_DRIFT = 0.06; // الهبطة تتحمل دخولاً أعلى بـ6%
 const REB_MIN = -0.25; // st = 5 ارتداد: بالسوق العادي ومتوسط العملات نزل 25% أو أكثر خلال 7 أيام. حجم العادية (الشرح في index.html)
 const REB_ADD = 1.5; // الارتداد على شراءين متساويين: الثاني إذا نزل السعر 1.5×ATR تحت سعر الإشارة قبل الهدف، بنفس الوقف والهدف. البوت يفحصه كل ساعة
 // v10 (الشرح في index.html): ACC_* «تجميع» يفتح ارتداد أيضاً (متوسط العملات تحت قمة 30 يوماً بـ33% أو أكثر، وعلاوة Coinbase Z ≥ 0.25). REB_B24: لا ارتداد بعد صعود BTC أكثر من 1% خلال 24 ساعة.
@@ -51,10 +51,19 @@ function exitOf(q, plan, p0) {
   if (q.dip || q.reb) return { stop: p0 - Math.min(q.atr4 * FAR.stopATR, p0 * FAR.stopMax), tp1: 0, tp: q.dip ? 0 : p0 + q.atr4 * REB_X.tpATR, holdH: q.dip ? DIP_X.holdH : REB_X.holdH };
   return { stop: p0 - q.atr4 * STOP_ATR, tp1: plan.tp1ATR ? p0 + q.atr4 * plan.tp1ATR : 0, tp: p0 + q.atr4 * (plan.tp1ATR ? plan.tp2ATR : plan.tpATR), holdH: plan.holdH };
 }
+// قراءة القيم اليومية والتاريخية من core.json حسب ساعة الشمعة نفسها (مطابق لـ tools/agents.js)
+const DAY = 864e5;
+const dayRow = (hist, now) => { if (!Array.isArray(hist)) return null; for (let i = hist.length - 1; i >= 0; i--) { const age = now - (hist[i][0] + DAY); if (age >= 0) return age <= 3 * DAY ? hist[i] : null; } return null; };
+const premRow = (coreData, now) => dayRow(coreData && coreData.prem && coreData.prem.hist, now);
+const perpRow = (coreData, b4) => {
+  const p = coreData && coreData.perp; if (!p) return null;
+  if (Array.isArray(p.hist)) for (let i = p.hist.length - 1; i >= 0; i--) if (p.hist[i][0] <= b4) return b4 - p.hist[i][0] <= DAY && isFinite(p.hist[i][1]) ? +p.hist[i][1] : null;
+  return isFinite(p.med) && Math.abs(b4 - p.t) <= DAY ? +p.med : null;
+};
 // آخر يوم متاح لازدحام الأفراد: من 8 ساعات إلى 56 ساعة بعد نهايته، وإلا null (القاعدة متوقفة)
 function crowdAt(coreData, t) {
   const L = coreData && coreData.crowd && coreData.crowd.days; if (!Array.isArray(L)) return null;
-  for (let i = L.length - 1; i >= 0; i--) { const age = t - (L[i][0] + 864e5); if (age >= 8 * 36e5) return age <= 56 * 36e5 && isFinite(L[i][1]) ? +L[i][1] : null; }
+  for (let i = L.length - 1; i >= 0; i--) { const age = t - (L[i][0] + DAY); if (age >= 8 * 36e5) return age <= 56 * 36e5 && isFinite(L[i][1]) ? +L[i][1] : null; }
   return null;
 }
 const STRONG_SLOT = Math.min(0.25, 0.5 * (1 - CORE_SHARE)); // حصة الصفقة القوية من الميزانية
@@ -220,62 +229,71 @@ async function fetchKlines1h(sym) {
     const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}USDT&interval=1h&limit=1000`);
     if (r.ok) {
       const j = await r.json();
-      if (Array.isArray(j) && j.length >= 520) return j.slice(0, -1).map(x => [x[0], +x[1], +x[2], +x[3], +x[4], +x[5], +x[9]]);
+      const closed = Array.isArray(j) ? j.map(x => [x[0], +x[1], +x[2], +x[3], +x[4], +x[5], +x[9]]).filter(k => k[0] + 36e5 <= Date.now()) : [];
+      if (closed.length >= 520) return closed;
     }
   } catch (e) { }
   try {
     const r = await bybitReq('GET', '/v5/market/kline', { category: 'spot', symbol: `${sym}USDT`, interval: '60', limit: '1000' }, false);
-    const list = (r.list || []).slice(1).reverse();
-    if (list.length >= 520) return list.map(x => [+x[0], +x[1], +x[2], +x[3], +x[4], +x[5], null]);
+    const list = (r.list || []).reverse().map(x => [+x[0], +x[1], +x[2], +x[3], +x[4], +x[5], null]).filter(k => k[0] + 36e5 <= Date.now());
+    if (list.length >= 520) return list;
   } catch (e) { }
   return null;
+}
+
+// off: ساعة بداية الشمعة (0 إلى 3). الأربعة معاً تعطي شمعة 4 ساعات مغلقة كل ساعة (مطابق لـ tools/agents.js)
+function series4h(K, off) {
+  const B = [], sh = off * 36e5; let cur = null;
+  for (const k of K) {
+    const b = Math.floor((k[0] - sh) / 144e5) * 144e5 + sh;
+    if (!cur || cur.t !== b) {
+      if (cur && cur.n === 4) B.push(cur);
+      cur = { t: b, o: k[1], h: k[2], l: k[3], c: k[4], v: k[5], tb: k[6] != null ? k[6] : null, n: 1 };
+    } else {
+      if (k[2] > cur.h) cur.h = k[2];
+      if (k[3] < cur.l) cur.l = k[3];
+      cur.c = k[4]; cur.v += k[5];
+      if (cur.tb != null && k[6] != null) cur.tb += k[6]; else cur.tb = null;
+      cur.n++;
+    }
+  }
+  if (cur && cur.n === 4) B.push(cur);
+  if (B.length < 130) return null;
+  const n = B.length, c = B.map(x => x.c), v = B.map(x => x.v);
+  const hasTB = B.slice(-24).every(x => x.tb != null && x.v > 0);
+  const lr = new Array(n).fill(0), gk = new Array(n).fill(0), tbr = new Array(n).fill(0.5);
+  for (let i = 0; i < n; i++) {
+    if (i > 0) lr[i] = Math.log(c[i] / c[i - 1]);
+    const hl = Math.log(Math.max(B[i].h, 1e-12) / Math.max(B[i].l, 1e-12));
+    const co = Math.log(Math.max(B[i].c, 1e-12) / Math.max(B[i].o, 1e-12));
+    gk[i] = Math.max(0, 0.5 * hl * hl - (2 * Math.LN2 - 1) * co * co);
+    if (hasTB && B[i].v > 0 && B[i].tb != null) tbr[i] = B[i].tb / B[i].v;
+  }
+  return {
+    B, bMap: new Map(B.map((x, i) => [x.t, i])),
+    c, v, lr, hasTB, tbr, tbr6: smaArr(tbr, 6), tbr12: smaArr(tbr, 12),
+    e50: emaArr(c, 50), vma20: smaArr(v, 20), rsi14: rsiArr(c, 14), atr14: atrArr(B, 14),
+    gk6: smaArr(gk, 6), gk30: smaArr(gk, 30)
+  };
 }
 
 function prep(H) {
   const P = {};
   for (const s of COINS) {
     const K = H[s]; if (!K || K.length < 520) continue;
-    const B = []; let cur = null;
-    for (const k of K) {
-      const b = Math.floor(k[0] / 144e5) * 144e5;
-      if (!cur || cur.t !== b) {
-        if (cur && cur.n === 4) B.push(cur);
-        cur = { t: b, o: k[1], h: k[2], l: k[3], c: k[4], v: k[5], tb: k[6] != null ? k[6] : null, n: 1 };
-      } else {
-        if (k[2] > cur.h) cur.h = k[2];
-        if (k[3] < cur.l) cur.l = k[3];
-        cur.c = k[4]; cur.v += k[5];
-        if (cur.tb != null && k[6] != null) cur.tb += k[6]; else cur.tb = null;
-        cur.n++;
-      }
-    }
-    if (cur && cur.n === 4) B.push(cur);
-    if (B.length < 130) continue;
-    const n = B.length, c = B.map(x => x.c), v = B.map(x => x.v);
-    const hasTB = B.slice(-24).every(x => x.tb != null && x.v > 0);
-    const lr = new Array(n).fill(0), gk = new Array(n).fill(0), tbr = new Array(n).fill(0.5);
-    for (let i = 0; i < n; i++) {
-      if (i > 0) lr[i] = Math.log(c[i] / c[i - 1]);
-      const hl = Math.log(Math.max(B[i].h, 1e-12) / Math.max(B[i].l, 1e-12));
-      const co = Math.log(Math.max(B[i].c, 1e-12) / Math.max(B[i].o, 1e-12));
-      gk[i] = Math.max(0, 0.5 * hl * hl - (2 * Math.LN2 - 1) * co * co);
-      if (hasTB && B[i].v > 0 && B[i].tb != null) tbr[i] = B[i].tb / B[i].v;
-    }
-    P[s] = {
-      K, B, bMap: new Map(B.map((x, i) => [x.t, i])),
-      c, v, lr, hasTB, tbr, tbr6: smaArr(tbr, 6), tbr12: smaArr(tbr, 12),
-      e50: emaArr(c, 50), vma20: smaArr(v, 20), rsi14: rsiArr(c, 14), atr14: atrArr(B, 14),
-      gk6: smaArr(gk, 6), gk30: smaArr(gk, 30)
-    };
+    const off = [0, 1, 2, 3].map(o => series4h(K, o));
+    if (off.includes(null)) continue;
+    P[s] = { K, off };
   }
   return P;
 }
 
 function snapshot4h(P, b4, coreData) {
+  const o = ((Math.round(b4 / 36e5) % 4) + 4) % 4;
   let n = 0, r6 = 0, r12 = 0, r18 = 0, r42 = 0, gk6 = 0, gk30 = 0, abv50 = 0, vrSum = 0, bullCnt = 0, tbrSum = 0, dhSum = 0;
   const bi = {}, hi30 = {};
   for (const s in P) {
-    const A = P[s], i = A.bMap.get(b4);
+    const A = P[s].off[o], i = A.bMap.get(b4);
     if (i == null || i < 120 || !isFinite(A.gk30[i]) || !isFinite(A.e50[i])) continue;
     bi[s] = i;
     const ci = A.c[i];
@@ -291,15 +309,17 @@ function snapshot4h(P, b4, coreData) {
     vrSum += (v4 / 21) / (4 * (v1 / 24) || 1e-9);
   }
   if (n < 8) return null;
+  const now4 = b4 + 144e5, w = premRow(coreData, now4);
   let pz = 0;
-  if (coreData && coreData.prem && isFinite(coreData.prem.z)) {
-    const age = (b4 + 144e5) - (coreData.prem.day + 864e5);
-    if (age < 0 && age >= -864e5 && coreData.prem.z1 != null) pz = Math.max(-1.5, Math.min(1.5, +coreData.prem.z1)); // شمعة من اليوم السابق
-    else if (age <= 3 * 864e5 && age >= -2 * 864e5) pz = Math.max(-1.5, Math.min(1.5, +coreData.prem.z));
+  if (w && isFinite(w[1])) pz = Math.max(-1.5, Math.min(1.5, +w[1]));
+  else if (coreData && coreData.prem && isFinite(coreData.prem.z)) {
+    const age = now4 - (coreData.prem.day + DAY);
+    if (age < 0 && age >= -DAY && coreData.prem.z1 != null) pz = Math.max(-1.5, Math.min(1.5, +coreData.prem.z1)); // شمعة من اليوم السابق
+    else if (age <= 3 * DAY && age >= -2 * DAY) pz = Math.max(-1.5, Math.min(1.5, +coreData.prem.z));
   }
-  const Ab = P.BTC, ib = Ab ? Ab.bMap.get(b4) : null;
+  const Ab = P.BTC && P.BTC.off[o], ib = Ab ? Ab.bMap.get(b4) : null;
   const bRet = k => ib != null && ib >= k ? Ab.c[ib] / Ab.c[ib - k] - 1 : null, b180 = bRet(180); // صعود BTC خلال 30 يوماً
-  const pf = coreData && coreData.perp, perp = pf && isFinite(pf.med) && Math.abs(b4 - pf.t) <= 24 * 36e5 ? +pf.med : null, crowd = crowdAt(coreData, b4 + 144e5); // علاوة العقود الدائمة وازدحام الأفراد (قراءة فقط)
+  const perp = perpRow(coreData, b4), crowd = crowdAt(coreData, now4); // علاوة العقود الدائمة وازدحام الأفراد (قراءة فقط)
   const m = {
     n, r6: r6 / n, r12: r12 / n, r18: r18 / n, r42: r42 / n,
     vt: Math.sqrt((gk6 / n) / ((gk30 / n) || 1e-9)),
@@ -312,13 +332,13 @@ function snapshot4h(P, b4, coreData) {
   m.mid = (m.st === 1 && pz >= PREM_MIN && pz < DIP_Z) || (m.st > 0 && m.calm);
   m.reb = m.st === 0 && (m.r42 <= REB_MIN || (pz >= ACC_Z && m.dhm <= ACC_DH)) && m.b24 <= REB_B24;
   m.minAlpha = m.st > 0 && m.b50 < EXTRA_B50 ? EXTRA_MIN : ALPHA_MIN; // سوق قوي بعد تراجع: نقبل أيضاً إشارات أصغر بحجم صغير
-  const volSyms = Object.keys(bi).sort((x, y) => P[x].gk30[bi[x]] - P[y].gk30[bi[y]]);
+  const volSyms = Object.keys(bi).sort((x, y) => P[x].off[o].gk30[bi[x]] - P[y].off[o].gk30[bi[y]]);
   const volRankMap = {};
   volSyms.forEach((s, idx) => { volRankMap[s] = volSyms.length > 1 ? idx / (volSyms.length - 1) : 0.5; });
 
   const Q = {}, orderList = [];
   for (const s in bi) {
-    const A = P[s], i = bi[s], b = A.B[i], bp = A.B[i - 1], c4 = b.c, atr4 = A.atr14[i] || (c4 * 0.02);
+    const A = P[s].off[o], i = bi[s], b = A.B[i], bp = A.B[i - 1], c4 = b.c, atr4 = A.atr14[i] || (c4 * 0.02);
     const bullBar = c4 > b.o, bos = c4 > bp.h ? 1 : 0;
     const clv = (c4 - b.l) / Math.max(b.h - b.l, 1e-12), clvOk = clv >= CLV_MIN;
     const cr6 = c4 / A.c[i - 6] - 1, cr12 = c4 / A.c[i - 12] - 1, cr18 = c4 / A.c[i - 18] - 1;
@@ -471,10 +491,10 @@ async function placeSpotSell(inst, baseQty, why, slPx = 0) {
 
 // قفزة علاوة Coinbase: الجزء الأساسي يدخل أول 10 أيام منها ولو كان السعر تحت المتوسط (الحساب في tools/core.js)
 // بلا بيانات علاوة أو بيانات أقدم من 3 أيام: لا دخول جديد، والمركز المفتوح بسببها يبقى حتى تنتهي أيامه العشرة
-const premBoost = (coreFile, t, held) => { const p = coreFile && coreFile.prem, age = p ? t - (p.day + 864e5) : 0; return p && age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.boost : !!held && t - held.t0 < 10 * 864e5; };
+const premBoost = (coreFile, t, held) => { const w = premRow(coreFile, t); if (w) return !!w[2]; const p = coreFile && coreFile.prem, age = p ? t - (p.day + DAY) : 0; return p && age <= 3 * DAY && age >= -2 * DAY ? !!p.boost : !!held && t - held.t0 < 10 * DAY; };
 // تبريد (v11): بعد انتهاء قوة السوق (BTC +10% خلال 30 يوماً أو علاوة Coinbase Z ≥ 0.75) يبقى الجزء الأساسي كاش من اليوم 2 إلى 14، ما عدا أول 10 أيام من قفزة العلاوة. الحساب في tools/core.js
 // بيانات أقدم من 3 أيام: نكمل بنفس المدة المحسوبة سابقاً
-const coreCool = (coreFile, t) => { const p = coreFile && coreFile.prem; if (!p || !p.strong) return false; const age = t - (p.day + 864e5); return age <= 3 * 864e5 && age >= -2 * 864e5 ? !!p.cool : t >= p.coolFrom && t < p.coolUntil; };
+const coreCool = (coreFile, t) => { const p = coreFile && coreFile.prem; const w = premRow(coreFile, t); if (w) return !!w[3]; if (!p || !p.strong) return false; const age = t - (p.day + DAY); return age <= 3 * DAY && age >= -2 * DAY ? !!p.cool : t >= p.coolFrom && t < p.coolUntil; };
 
 // جلب حالة الجزء الأساسي BTC/ETH (متوسط 50 يوماً) وعلاوة Coinbase والعقود من الموقع أو حسابها مباشرة
 async function fetchCore() {
@@ -525,7 +545,7 @@ async function fetchIntel() {
 }
 
 (async () => {
-  console.log(`=== Bybit Quant Spot Bot v11 (signal strength + dip + rebound in 2 buys + calm-market filter + core cooldown) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
+  console.log(`=== Bybit Quant Spot Bot v12 (hourly 2h-confirm + signal strength + dip/rebound + crowd filter + core cooldown) | mode=${MODE} | LIVE=${LIVE} | budget=${MAX_BUDGET ? 'capped' : 'all'} | core=${Math.round(CORE_SHARE * 100)}% | maxFastPos=${MAX_POS} ===`);
   const st = loadState();
   if (!st.cool) st.cool = {};
   if (!st.coolLoss) st.coolLoss = {};
@@ -542,12 +562,19 @@ async function fetchIntel() {
     const res = await Promise.all(batch.map(fetchKlines1h));
     batch.forEach((s, idx) => { if (res[idx]) H[s] = res[idx]; });
   }
+  const miss = COINS.filter(s => !H[s]);
+  if (miss.length) { await sleep(3000); for (const s of miss) { const k = await fetchKlines1h(s); if (k) H[s] = k; } }
   const P = prep(H);
   if (!P.BTC) throw new Error('No BTC market data available');
-  const latest4h = P.BTC.B[P.BTC.B.length - 1].t;
-  const snap = snapshot4h(P, latest4h, coreData);
+  // آخر ساعة مغلقة متوفرة في كل العملات (مطابق لـ tools/agents.js)
+  const lasts = Object.values(P).map(A => A.K[A.K.length - 1][0]), newest = Math.max(...lasts);
+  const latestH = Math.min(...lasts.filter(x => newest - x <= 3 * 36e5));
+  const latest4h = latestH - 3 * 36e5;
+  const snapCache = new Map();
+  const snapAt = b4 => { if (!snapCache.has(b4)) snapCache.set(b4, snapshot4h(P, b4, coreData)); return snapCache.get(b4); };
+  const snap = snapAt(latest4h);
   if (!snap) throw new Error('Could not build 4h quant snapshot');
-  console.log(`Latest closed 4h bar: ${new Date(latest4h).toISOString()} | vt=${snap.m.vt.toFixed(2)}x breadth=${Math.round(snap.m.bullBreadth * 100)}% tbr24=${(snap.m.tbrMkt * 100).toFixed(1)}% premZ=${snap.m.pz.toFixed(2)} btc30d=${snap.m.b180 == null ? 'n/a' : (snap.m.b180 * 100).toFixed(1) + '%'} | strength=${snap.m.st}/2 mkt24h=${(snap.m.r6 * 100).toFixed(1)}%${snap.m.dip ? ' DIP' : ''}${snap.m.reb ? ' REBOUND' : ''}${snap.m.calm ? ' CALM' : ''}`);
+  console.log(`Latest closed 1h->4h window: ${new Date(latest4h).toISOString()} -> ${new Date(latest4h + 144e5).toISOString()} | vt=${snap.m.vt.toFixed(2)}x breadth=${Math.round(snap.m.bullBreadth * 100)}% tbr24=${(snap.m.tbrMkt * 100).toFixed(1)}% premZ=${snap.m.pz.toFixed(2)} btc30d=${snap.m.b180 == null ? 'n/a' : (snap.m.b180 * 100).toFixed(1) + '%'} | strength=${snap.m.st}/2 mkt24h=${(snap.m.r6 * 100).toFixed(1)}%${snap.m.dip ? ' DIP' : ''}${snap.m.reb ? ' REBOUND' : ''}${snap.m.calm ? ' CALM' : ''}${snap.m.crowded ? ' CROWDED' : ''}`);
 
   // 3) قراءة رصيد المحفظة من Bybit (إذا كانت المفاتيح موجودة)
   let wallet = null;
@@ -789,44 +816,56 @@ async function fetchIntel() {
     }
   }
 
-  // 6) فحص فرص الشراء السريعة الجديدة (فقط عند إغلاق شمعة 4 ساعات جديدة)
-  const isNew4h = latest4h > st.last4h;
-  const candidates = [], pastSnap = {};
+  // 6) فحص فرص الشراء السريعة كل ساعة على آخر 4 ساعات مغلقة (مطابق للموقع index.html والوكلاء tools/agents.js)
+  // «هبطة» تدخل فوراً، وكل إشارة غيرها لازم تثبت شروطها ساعتين ورا بعض
+  const isNewH = latestH > (st.lastH || 0);
+  const sigOk = (q, m) => !!(q && (q.dip || q.reb || (q.qual && q.alpha >= m.minAlpha)));
+  const isSure = (b4, s, sn) => {
+    const q = sn && sn.Q[s]; if (!sigOk(q, sn.m)) return false;
+    if (q.dip) return true;
+    const prev = snapAt(b4 - 36e5);
+    return !!(prev && sigOk(prev.Q[s], prev.m));
+  };
+  const candidates = [], waiting = [];
   for (const s of snap.order) {
     if (CORE_SHARE > 0 && (s === 'BTC' || s === 'ETH')) continue;
     const q = snap.Q[s];
-    if (!q || (!q.dip && !q.reb && (!q.qual || q.alpha < snap.m.minAlpha))) continue;
+    if (!sigOk(q, snap.m)) continue;
     const ic = intel && intel.coins ? intel.coins[s] : null;
     if (ic && ic.deriv && ic.deriv.s != null && ic.deriv.s <= -35) {
       console.log(`[SKIP TRAP] ${s}: leverage trap detected on OKX derivatives (s=${ic.deriv.s})`);
       continue;
     }
+    if (!isSure(latest4h, s, snap)) { waiting.push(s); continue; }
     const full = Object.keys(AGENTS).filter(k => AGENTS[k](q));
     candidates.push({ s, q, ex: !q.dip && !q.reb && (q.alpha < ALPHA_MIN || snap.m.mid), by: full.concat(Object.keys(AGENTS).filter(k => !full.includes(k) && SUPPORT[k](q))) });
   }
-  // الإشارات القوية من الشمعات التي فاتت البوت منذ آخر تشغيل
-  if (isNew4h) for (const s of snap.order) {
+  // الإشارات المؤكدة من الساعات التي فاتت البوت منذ آخر تشغيل (مثلاً لو كان الجهاز مغلقاً أو عند الترقية للفحص الساعي)
+  if (isNewH) for (const s of snap.order) {
     if (CORE_SHARE > 0 && (s === 'BTC' || s === 'ETH')) continue;
     if (candidates.some(x => x.s === s)) continue;
     const ic = intel && intel.coins ? intel.coins[s] : null;
     if (ic && ic.deriv && ic.deriv.s != null && ic.deriv.s <= -35) continue;
-    for (const back of [1, 2]) {
-      const b4 = latest4h - back * 144e5, age = (now - (b4 + 144e5)) / 36e5;
-      if (b4 <= (st.last4h || 0) || age >= LATE_H) break;
-      const sn = pastSnap[back] || (pastSnap[back] = snapshot4h(P, b4, coreData)), q = sn && sn.Q[s];
-      if (!q || (!q.dip && !q.reb && (!q.qual || q.alpha < sn.m.minAlpha))) continue;
-      const X = exitOf(q, STRONG, q.c4), lo = X.stop, hi = X.tp || Infinity, px = pxOf(s);
+    for (let back = 1; back < LATE_H; back++) {
+      const b4 = latest4h - back * 36e5, barH = b4 + 3 * 36e5, age = (now - (b4 + 144e5)) / 36e5;
+      if (barH <= (st.lastH || 0) || age >= LATE_H) break;
+      const sn = snapAt(b4), q = sn && sn.Q[s];
+      if (!isSure(b4, s, sn)) continue;
+      const validH = (sn.m.st > 0 || q.dip || q.reb) ? LATE_H : FRESH_H;
+      if (age >= validH) break;
+      const plan0 = sn.m.st > 0 && !q.reb ? STRONG : WEAK;
+      const X = exitOf(q, plan0, q.c4), lo = X.stop, hi = X.tp1 || X.tp || Infinity, px = pxOf(s);
       const alive = px > lo + 0.3 * q.atr4 && px < hi && px / q.c4 - 1 <= (q.dip ? DIP_DRIFT : DRIFT_MAX) && !P[s].K.some(k => k[0] >= b4 + 144e5 && (k[3] <= lo || k[2] >= hi));
-      if ((sn.m.st > 0 || q.reb) && alive) candidates.push({ s, q, ex: !q.dip && !q.reb && (q.alpha < ALPHA_MIN || sn.m.mid), by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
+      if (alive) candidates.push({ s, q, ex: !q.dip && !q.reb && (q.alpha < ALPHA_MIN || sn.m.mid), by: Object.keys(AGENTS).filter(k => AGENTS[k](q)), late: true, st: sn.m.st, age });
       break;
     }
   }
   const tier = x => (x.ex ? 2 : 0) + (x.late ? 1 : 0);
   candidates.sort((a, b) => tier(a) - tier(b) || (a.late ? b.q.pri - a.q.pri : 0)); // الجديدة ثم المتأخرة، والصغيرة آخراً
   const st4 = snap.m.st;
-  console.log(`Qualifying 4h fast signals (${candidates.length}, strength ${st4}/2):`, candidates.slice(0, 6).map(x => `${x.s}(score=${(x.q.alpha * 1000).toFixed(1)},tbr=${(x.q.tbr6 * 100).toFixed(1)}%)`).join(', ') || 'none');
+  console.log(`Qualifying hourly signals (${candidates.length} confirmed${waiting.length ? `, ${waiting.length} waiting 2h: ${waiting.join(',')}` : ''}, strength ${st4}/2):`, candidates.slice(0, 6).map(x => `${x.s}(score=${(x.q.alpha * 1000).toFixed(1)},tbr=${(x.q.tbr6 * 100).toFixed(1)}%${x.late ? `,${x.age.toFixed(1)}h` : ''})`).join(', ') || 'none');
 
-  if (isNew4h && !st.killed) {
+  if (isNewH && !st.killed) {
     const actionable = candidates.filter(({ s }) =>
       !st.pos[s] &&
       !(st.cool[s] && now - st.cool[s] < COOLDOWN_H * 36e5) &&
@@ -835,7 +874,7 @@ async function fetchIntel() {
     let freshFull = false;
     for (const { s, q, by, ex, late, st: lateSt, age } of actionable) {
       if (!late && freshFull) continue;
-      const sig = late ? lateSt : st4, plan = sig > 0 ? STRONG : WEAK;
+      const sig = late ? lateSt : st4, plan = sig > 0 && !q.reb ? STRONG : WEAK;
       // القوية تستخدم أيضاً كاش الجزء الأساسي الفاضي حتى نصف حصته، ومجموع كل شيء لا يتجاوز الميزانية
       const fastCap = budgetBase * (sig > 0 ? 1 - CORE_SHARE / 2 : 1 - CORE_SHARE);
       if (Object.keys(st.pos).length >= MAX_POS) break;
@@ -858,23 +897,24 @@ async function fetchIntel() {
         continue;
       }
       const p0 = late || drift < -0.025 ? q.c4 : livePx; // المتأخرة، والهبطة التي كملت نزول: الوقف والهدف من سعر الإشارة كما في الموقع
-      if (late) console.log(`[LATE] ${s}: strong signal from ${age.toFixed(1)}h ago is still valid`);
+      if (late) console.log(`[LATE] ${s}: confirmed signal from ${age.toFixed(1)}h ago is still valid`);
       const X = exitOf(q, plan, p0), { stop, tp1, tp } = X;
       if (livePx <= stop + 0.3 * q.atr4) { console.log(`[SKIP] ${s}: price is already near the stop`); continue; }
       const r = await buyFast(s, inst, livePx, spend, stop, tp1, tp);
       if (!r) continue;
       const { cost, qty, base, split, ord1, ord2 } = r;
       st.pos[s] = {
-        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: q.dip ? 4 : q.reb ? 5 : ex ? 3 : sig, holdH: X.holdH - (late ? Math.floor(age) : 0),
+        e: livePx, qty, q0: qty, cost, cost0: cost, base, split, hit1: false, t0: now, atr: q.atr4, st: q.dip ? 4 : q.reb ? 5 : ex ? 3 : sig, holdH: Math.max(4, X.holdH - (late ? Math.floor(age) : 0)),
         stop, sl0: Number(roundStep(stop, inst.tickSize)), beStop: p0 + q.atr4 * WEAK.beATR, tp1: split ? tp1 : 0, tp: split || !tp1 ? tp : tp1, by,
         ...(q.reb ? { add: p0 - q.atr4 * REB_ADD } : {}),
         orderId: ord1?.orderId || null, orderId2: ord2?.orderId || null
       };
       saveState(st);
     }
+    st.lastH = latestH;
     st.last4h = latest4h;
-  } else if (!isNew4h) {
-    console.log('Same 4h candle already evaluated — checked exits & core state only.');
+  } else if (!isNewH) {
+    console.log('Same 1h candle already evaluated — checked exits & core state only.');
   }
 
   st.trades = st.trades.slice(-200);
