@@ -53,5 +53,5 @@ async function update(file, { now = Date.now(), conc = 24, days = 12 } = {}) {
   const out = []; for (const d of Object.keys(D).slice(-days)) { const c = calc(H, d); if (c != null) out.push([Date.parse(d), c]); }
   return { days: out, got, miss, err };
 }
-module.exports = { SYMS, calc, lastRatio, update };
+module.exports = { SYMS, calc, lastRatio, update, unzip };
 if (require.main === module) update(process.argv[2] || require('path').join(__dirname, '..', 'data', 'crowd-hist.json')).then(r => console.log(JSON.stringify(r))).catch(e => { console.error(e.message); process.exit(1); });

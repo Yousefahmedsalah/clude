@@ -1,7 +1,7 @@
-// يكتب data/core.json: حالة الجزء الأساسي BTC/ETH (متوسط 50 يوماً) + علاوة Coinbase وقفزتها وفترة «التبريد» بعد انتهاء القوة + علاوة العقود الدائمة + ازدحام الأفراد (v12، tools/crowd.js) + تذبذب كل عملة لتوقع 1 إلى 180 يوماً.
+// يكتب data/core.json: حالة الجزء الأساسي BTC/ETH (متوسط 50 يوماً) + علاوة Coinbase وقفزتها وفترة «التبريد» بعد انتهاء القوة + علاوة العقود الدائمة + ازدحام الأفراد (v12، tools/crowd.js) + من يقود الحركة، السبوت أو العقود (للتوقع فقط، tools/flow.js) + تذبذب كل عملة لتوقع 1 إلى 180 يوماً.
 // كلها قراءة فقط من بيانات عامة مجانية بدون مفاتيح، ولا ينفذ أي صفقة.
 // h و hist و days: قيم آخر 10 أيام، ليحكم الوكلاء على كل ساعة فاتتهم بأرقام وقتها وليس بأرقام الآن.
-const fs=require('fs'),path=require('path');const OUT=path.join(__dirname,'..','data','core.json'),CROWD=path.join(__dirname,'..','data','crowd-hist.json'),DAY=864e5,H4=144e5,KEEP=10;
+const fs=require('fs'),path=require('path');const OUT=path.join(__dirname,'..','data','core.json'),CROWD=path.join(__dirname,'..','data','crowd-hist.json'),FLOW=path.join(__dirname,'..','data','flow-hist.json'),DAY=864e5,H4=144e5,KEEP=10;
 // قفزة العلاوة: تشتغل عند Z ≥ 1.25 وتنطفئ عند Z ≤ 0، وتُحتسب للجزء الأساسي أول 10 أيام. نفس الأرقام في tools/backtest/plan.js
 const SURGE_ON=1.25,SURGE_OFF=0,SURGE_DAYS=10;
 // تبريد (v11): بعد انتهاء قوة السوق (BTC +10% خلال 30 يوماً أو Z ≥ 0.75) يبقى الجزء الأساسي كاش من اليوم 2 إلى اليوم 14 من آخر إغلاق يومي قوي
@@ -43,8 +43,9 @@ async function computeCore(prev){
   try{const p=await premium(D.BTC,now,today);if(p)out.prem=p}catch(e){console.log('premium',e.message)}
   try{const p=await perp(now);if(p)out.perp=p}catch(e){console.log('perp',e.message)}
   try{const c=await require('./crowd.js').update(CROWD,{now});console.log('crowd',JSON.stringify(c.days.slice(-1)),'got',c.got,'miss',c.miss,'err',c.err);if(c.days.length)out.crowd={days:c.days}}catch(e){console.log('crowd',e.message)}
+  try{const f=await require('./flow.js').update(FLOW,{now});console.log('flow',JSON.stringify(f.days.slice(-1)),'got',f.got,'miss',f.miss,'err',f.err);if(f.days.length)out.flow={days:f.days.map(d=>d.slice(0,2))}}catch(e){console.log('flow',e.message)}
   try{const v=await vols(today,prev&&prev.vol);if(v)out.vol=v}catch(e){console.log('vol',e.message)}
-  if(prev)for(const k of ['prem','perp','crowd','vol'])if(!out[k]&&prev[k])out[k]=prev[k];
+  if(prev)for(const k of ['prem','perp','crowd','flow','vol'])if(!out[k]&&prev[k])out[k]=prev[k];
   return out}
 module.exports={computeCore,premium,perp};
 if(require.main===module)(async()=>{let prev=null;try{prev=JSON.parse(fs.readFileSync(OUT,'utf8'))}catch(e){}
