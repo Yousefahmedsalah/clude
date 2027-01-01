@@ -1536,7 +1536,9 @@ const QM_CACHE={sig:'',m:null,bySym:new Map()};
 const CORE_SYMS=['BTC','ETH'],COREC={d:null,busy:false,err:0,at:0,bad:0};
 const isCore=(sym,LM)=>CORE_SYMS.includes(sym)&&(LM||limits()).core>0;
 const slotPct=(LM,str)=>LM.maxPct*(1-LM.core/100)*(weakPlan(str)||str===3?WEAK_SLOT:1);
-function loadCore(cb){const now=Date.now();if(COREC.busy||(COREC.d&&now-COREC.at<18e5)||(COREC.err>3&&now-COREC.bad<6e5))return;COREC.busy=true;fetch('data/core.json?'+Date.now()).then(r=>r.json()).then(j=>{COREC.d=j;COREC.at=Date.now();COREC.err=0;COREC.busy=false;cb&&cb()}).catch(()=>{COREC.err++;COREC.bad=Date.now();COREC.busy=false})}
+// الملف ينقصه آخر يوم مغلق (بين 00:00 UTC وأول تشغيل للوكلاء بعدها): نطلبه كل دقيقتين بدل نصف ساعة، لأن الهبطة تحتاج علاوة اليوم نفسه
+const coreLate=()=>{const p=COREC.d&&COREC.d.prem;return !p||p.day+2*dayMs<=Date.now()};
+function loadCore(cb){const now=Date.now();if(COREC.busy||(COREC.d&&now-COREC.at<(coreLate()?12e4:18e5))||(COREC.err>3&&now-COREC.bad<6e5))return;COREC.busy=true;fetch('data/core.json?'+Date.now()).then(r=>r.json()).then(j=>{COREC.d=j;COREC.at=Date.now();COREC.err=0;COREC.busy=false;cb&&cb()}).catch(()=>{COREC.err++;COREC.bad=Date.now();COREC.busy=false})}
 /* قفزة علاوة Coinbase (Z ≥ 1.25، ولا تتجدد حتى ترجع إلى 0): الجزء الأساسي يدخل أول 10 أيام منها ولو كان السعر تحت المتوسط. الحساب في tools/core.js */
 function premBoost(){const p=COREC.d&&COREC.d.prem;if(!p||!p.boost)return null;const age=Date.now()-(p.day+dayMs);return age>3*dayMs||age<-2*dayMs?null:p}
 /* v11 تبريد: بعد انتهاء قوة السوق (آخر إغلاق يومي وBTC طالع 10% خلال 30 يوماً أو Z ≥ 0.75) الجزء الأساسي كاش من اليوم 2 إلى 14 ولو كان السعر فوق المتوسط، إلا أول 10 أيام من قفزة العلاوة. الحساب في tools/core.js، ولو تأخر ملفه نحكم بالتاريخ */
@@ -1562,8 +1564,9 @@ function coreBase(sym){
 function mkCore(sym,on,since,day,c,ma,sum,oldest){const s49=sum-(oldest||ma);return {sym,on,since,day,c,ma,away:c/ma-1,inPx:1.01*s49/(50-1.01),outPx:.99*s49/(50-.99)}}
 /* علاوة Coinbase: فرق سعر BTC بين Coinbase وBinance مقارنة بمعتاده. موجبة = طلب أمريكي أقوى من المعتاد. غير متاحة أو قديمة = محايدة (0) */
 function premZ(m=QM_CACHE.m){const p=COREC.d&&COREC.d.prem;if(!p||!m)return null;const age=m.t+144e5-(p.day+dayMs);if(age<0&&age>=-dayMs&&p.z1!=null)return p.z1;return age>3*dayMs||age<-2*dayMs?null:p.z}
-/* علاوة العقود الدائمة (OKX، قراءة فقط): وسيط العملات لمتوسط 24 ساعة ناقص متوسط 7 أيام. قديمة أكثر من 24 ساعة = محايدة */
-function perpNow(m=QM_CACHE.m){const p=COREC.d&&COREC.d.perp;return p&&m&&isFinite(p.med)&&Math.abs(m.t-p.t)<=dayMs?+p.med:null}
+/* علاوة العقود الدائمة (OKX، قراءة فقط): وسيط العملات لمتوسط 24 ساعة ناقص متوسط 7 أيام. قديمة أكثر من 24 ساعة = محايدة.
+   إشارة من ساعات سابقة تُحكم بقيمة ساعتها من hist (نفس perpRow في tools/agents.js)، لا بقيمة الآن */
+function perpNow(m=QM_CACHE.m){const p=COREC.d&&COREC.d.perp;if(!p||!m)return null;if(Array.isArray(p.hist))for(let i=p.hist.length-1;i>=0;i--)if(p.hist[i][0]<=m.t)return m.t-p.hist[i][0]<=dayMs&&isFinite(p.hist[i][1])?+p.hist[i][1]:null;return isFinite(p.med)&&Math.abs(m.t-p.t)<=dayMs?+p.med:null}
 /* ازدحام الأفراد وقت m: آخر يوم متاح (من 8 ساعات إلى 56 ساعة بعد نهايته)، وإلا null */
 function crowdNow(m=QM_CACHE.m){const L=COREC.d&&COREC.d.crowd&&COREC.d.crowd.days;if(!L||!m)return null;const T=m.t+144e5;for(let i=L.length-1;i>=0;i--){const e=L[i][0]+dayMs;if(T>=e+8*H1)return T-e<=56*H1?L[i][1]:null}return null}
 /* من يقود الحركة (tools/flow.js، قراءة فقط من Binance): صافي شراء السبوت ناقص صافي شراء العقود الدائمة آخر 7 أيام، مقارنة بمعتاد 30 يوماً (z)، مضروباً باتجاه BTC خلال 7 أيام (b).
@@ -2365,6 +2368,7 @@ loadData();
 $('sym').addEventListener('change',e=>{S.sym=e.target.value;CH.off=0;renderAll()});
 setupChartEvents();setupNews();setupImage();setupAdvice();setupData();setupWhales();setupPortfolio();setupChat();
 loadCore(()=>renderAll());
+setInterval(()=>loadCore(()=>liveRender(false,true)),6e4); // من أي صفحة: إشعارات التوصيات ونصائح المحفظة تعتمد على نفس الملف
 /* ===== حفظ آخر اختياراتك ===== */
 const PF_IDS=['rCap','rRisk','rEntry','rStop','rFx'];
 function loadPrefs(){const P=LS.get('mr.prefs',null);if(!P)return;

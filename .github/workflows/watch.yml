@@ -32,6 +32,9 @@ jobs:
           key: seen-${{ github.run_id }}
           restore-keys: seen-
       - run: npm i --no-save playwright && npx playwright install --with-deps chromium
+      # بين 00:00 UTC وأول تشغيل للوكلاء بعدها ينقص core.json آخر يوم مغلق، فتضيع هبطات هذه الساعة: نحسبه هنا لهذا التشغيل فقط (لا يُحفظ)
+      - run: node tools/core.js --if-old
+        continue-on-error: true
       - run: node tools/watch.js
         env:
           PORTFOLIO_JSON: ${{ secrets.PORTFOLIO_JSON }}

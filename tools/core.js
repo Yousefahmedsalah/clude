@@ -49,4 +49,6 @@ async function computeCore(prev){
   return out}
 module.exports={computeCore,premium,perp};
 if(require.main===module)(async()=>{let prev=null;try{prev=JSON.parse(fs.readFileSync(OUT,'utf8'))}catch(e){}
+  // --if-old (watch.yml): التنبيهات تحسب الملف بنفسها فقط لو ينقصه آخر يوم مغلق (بين 00:00 UTC وأول تشغيل للوكلاء بعدها)
+  if(process.argv.includes('--if-old')&&prev&&prev.prem&&prev.prem.day>=Math.floor(Date.now()/DAY)*DAY-DAY)return console.log('core.json has the last closed day');
   const out=await computeCore(prev);fs.writeFileSync(OUT,JSON.stringify(out));console.log(JSON.stringify(out))})().catch(e=>{console.error(e.message);process.exit(1)});
